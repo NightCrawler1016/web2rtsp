@@ -730,7 +730,7 @@ async function runScenario(name, makeRoom) {
   try {
     const later = await scenarios[name](t);
     if (later) afterRestart.push(later);
-    else if (makeRoom) await api('POST', `/api/streams/${id}/stop`, {});
+    else if (makeRoom && id) await api('POST', `/api/streams/${id}/stop`, {});
   } catch (err) {
     check('ran to the end', false, err.message);
   }
