@@ -1,12 +1,12 @@
 {
   "name": "web2rtsp",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "description": "Turn web pages into RTSP and ONVIF cameras",
   "author": "NightCrawler1016",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": { "node": ">=22.19" },
   "scripts": {
     "start": "node server/index.js",
     "test": "node --test \"test/unit/*.test.js\""
@@ -15,6 +15,7 @@
     "@novnc/novnc": "1.7.0",
     "express": "5.3.0",
     "puppeteer-core": "26.3.0",
+    "undici": "8.14.1",
     "ws": "8.23.4"
   }
 }

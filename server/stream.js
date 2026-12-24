@@ -353,7 +353,7 @@ export class Stream {
     let found = null;
     if (this.#wantsFeed()) {
       // Without a time limit, because the page may only load after an outage of hours.
-      const search = sleep(this.#feedRestsUntil - Date.now(), local.signal).then(() => this.#findFeed(session, Infinity, local.signal));
+      const search = sleep(Math.max(0, this.#feedRestsUntil - Date.now()), local.signal).then(() => this.#findFeed(session, Infinity, local.signal));
       search.then(feed => {
         if (!feed || !this.#wantsFeed()) return;
         // Never pull the browser away from someone who is using it. Switch when they are done.

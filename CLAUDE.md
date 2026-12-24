@@ -1,6 +1,6 @@
 # web2rtsp
 
-Turns web pages into RTSP and ONVIF cameras. Node 22 ES modules, no build step, one container for Unraid, Docker and Proxmox. Read README.md for what it does.
+Turns web pages into RTSP and ONVIF cameras. Node 26 ES modules, no build step, one container for Unraid, Docker and Proxmox. Read README.md for what it does.
 
 ## Map
 
@@ -17,7 +17,7 @@ Turns web pages into RTSP and ONVIF cameras. Node 22 ES modules, no build step, 
 ## Working here
 
 - Branches: work on `dev`, then fast-forward `main`. CI builds `:dev` and `:latest`.
-- Check with `npm test`, then `docker build -t web2rtsp:test .` and `node test/e2e/run.js [scenario]`.
+- Check with `npm test` (needs `npm ci` once), then `docker build -t web2rtsp:test .` and `node test/e2e/run.js [scenario]`.
 - `web2rtsp.xml` and `docker-compose.yml` must offer the same settings and hardening.
 - This repository is public. Use made-up sites, stations and places in tests, comments and commit messages. `docs/screenshots` shows drawn cameras for the same reason.
 - Community Applications reads a copy of `web2rtsp.xml` in the repository `unraid-ca`, so change it there too. Renaming either repository can get web2rtsp removed there.

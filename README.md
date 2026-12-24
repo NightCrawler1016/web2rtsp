@@ -199,6 +199,7 @@ Something does not work, or you have an idea? [Open an issue](https://github.com
 `dev` builds `:dev` and `main` builds `:latest`. Nothing is pushed unless the tests pass.
 
 ```
+npm ci                            # once, for the tests
 npm test                          # logic and ONVIF, a few seconds
 docker build -t web2rtsp:test .
 node test/e2e/run.js              # real streams against test websites, about six minutes

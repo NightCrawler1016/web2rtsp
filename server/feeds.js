@@ -1,3 +1,4 @@
+import { Agent, fetch } from 'undici';
 import { cookieHeader, toFfmpegCookies } from './cookies.js';
 import { capture } from './process.js';
 
@@ -88,8 +89,12 @@ export function dashIsSafe(manifest) {
   return h * 3600 + m * 60 + Number(s) >= 2 * segment + PROBE_SECONDS.dash;
 }
 
+// Node's own fetch puts all streams of a site on one HTTP/2 connection. When that dies without notice,
+// such as at a restart of the router, it goes on using it for two minutes.
+const dispatcher = new Agent({ allowH2: false });
+
 export async function fetchText(url, headers, cookies) {
-  const res = await fetch(url, { headers: { ...headers, cookie: cookieHeader(cookies, url) }, signal: AbortSignal.timeout(10_000) });
+  const res = await fetch(url, { dispatcher, headers: { ...headers, cookie: cookieHeader(cookies, url) }, signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw Object.assign(new Error(`the feed answered with error ${res.status}`), { status: res.status });
   return { text: await res.text(), url: res.url };
 }

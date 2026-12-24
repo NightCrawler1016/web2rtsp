@@ -629,7 +629,7 @@ const scenarios = {
     const { status } = await onvif(`http://${ip}/onvif/device_service`, '<GetSystemDateAndTime xmlns="http://www.onvif.org/ver10/device/wsdl"/>', '').catch(err => ({ status: err.message }));
     t.check('a stream can have its own address', !network.error && status === 200, network.error || `${ip} answered ${status}`);
 
-    await docker(['exec', LXC, 'pkill', '-9', '-x', 'node']);
+    await mustDocker(['exec', LXC, 'pkill', '-9', '-f', '^node server/index.js']);
     await sleep(1000);
     t.check('starts again by itself after a crash', await isUp());
     const began = Date.now();
