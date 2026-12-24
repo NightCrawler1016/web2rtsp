@@ -1,6 +1,6 @@
 FROM bluenviron/mediamtx:1.23.0@sha256:f4834aaaae8fc4ddd120c19e2355d970a3d261202a9050c4fa69e56c55ef8b4a AS mediamtx
 
-FROM node:22-trixie-slim AS node
+FROM node:26-trixie-slim AS node
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
