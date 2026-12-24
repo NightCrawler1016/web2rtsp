@@ -1,0 +1,220 @@
+<?xml version="1.0"?>
+<Container version="2">
+
+  <!-- ═══════════════════════════════════════════════════════════════════
+       web2rtsp — Docker template for Unraid
+       Maintained at: https://github.com/NightCrawler1016/web2rtsp
+
+       Keep in step with docker-compose.yml: every environment variable there
+       (except TZ, which Unraid supplies itself) is a Config below, and every
+       hardening setting is in ExtraParams.
+       ═══════════════════════════════════════════════════════════════════ -->
+
+  <Name>web2rtsp</Name>
+  <Repository>ghcr.io/nightcrawler1016/web2rtsp:latest</Repository>
+  <Registry>https://github.com/NightCrawler1016/web2rtsp/pkgs/container/web2rtsp</Registry>
+  <!-- Bridge suits Blue Iris and Synology. A network name that does not exist
+       on the server would silently become "none", so nothing else is shipped. -->
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+
+  <Support>https://github.com/NightCrawler1016/web2rtsp/issues</Support>
+  <Project>https://github.com/NightCrawler1016/web2rtsp</Project>
+  <ReadMe>https://github.com/NightCrawler1016/web2rtsp#readme</ReadMe>
+  <License>MIT</License>
+  <TemplateURL>https://raw.githubusercontent.com/NightCrawler1016/web2rtsp/main/web2rtsp.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/NightCrawler1016/web2rtsp/main/public/icon.png</Icon>
+  <Screenshot>https://raw.githubusercontent.com/NightCrawler1016/web2rtsp/main/docs/screenshots/dashboard.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/NightCrawler1016/web2rtsp/main/docs/screenshots/live-browser.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/NightCrawler1016/web2rtsp/main/docs/screenshots/connect.png</Screenshot>
+  <!-- Not indented, because Community Applications shows the spaces. -->
+  <Overview>
+web2rtsp turns web pages into cameras. Give it the address of a page with a live camera, a dashboard or anything else, and Blue Iris, UniFi Protect, Synology Surveillance Station or any other recorder can add it as an RTSP or ONVIF camera. One container runs many streams.
+
+If a page has its own live video feed, it is passed on without re-encoding and costs almost nothing. Otherwise the page is captured, with only the video filling the picture. Pages are kept awake, reloaded when they freeze, and stay signed in. A live browser in the web page lets you sign in, click and choose what fills the picture.
+
+TV channels from an HDHomeRun on your network can be cameras too.
+
+A graphics card is optional. Host network mode is not supported. More than one camera in UniFi Protect needs a custom Docker network of type macvlan, which the README explains.
+
+Unraid® is a trademark of Lime Technology, Inc. Not affiliated.
+  </Overview>
+  <Category>MediaServer:Video Security: Tools:Utilities</Category>
+  <ExtraSearchTerms>camera webcam nvr rtsp onvif blue iris unifi protect synology surveillance station hdhomerun dashboard</ExtraSearchTerms>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <!-- Mirrors docker-compose.yml.
+       shm-size and pids-limit: ten browsers need more than Docker's defaults.
+         Write "pids-limit 8192" with a space, or Unraid adds its own as well.
+       device-cgroup-rule: lets the container use the Intel or AMD GPU once its
+         path is filled in below. It does nothing without that path.
+       NET_ADMIN and the sysctls: let a stream have its own network address.
+       The rest is hardening: read-only system, no extra permissions. -->
+  <ExtraParams>--restart unless-stopped --shm-size=2g --pids-limit 8192 --read-only --tmpfs /tmp:mode=1777 --security-opt no-new-privileges:true --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --cap-add SETPCAP --cap-add NET_ADMIN --sysctl net.ipv4.conf.all.arp_ignore=1 --sysctl net.ipv4.conf.all.arp_announce=2 --sysctl net.ipv4.conf.all.rp_filter=2 --device-cgroup-rule='c 226:* rwm'</ExtraParams>
+
+  <!-- ═══════════════════════
+       PORTS
+       On a custom network (br0, eth0, bond0) these are ignored and the
+       container answers on its own address with the default port numbers.
+       ═══════════════════════ -->
+
+  <Config
+    Name="Web page"
+    Target="8080"
+    Default="8080"
+    Mode="tcp"
+    Description="Port for the web2rtsp page. Open http://your-unraid-ip:PORT and choose a password on the first visit."
+    Type="Port"
+    Display="always"
+    Required="true"
+    Mask="false">8080</Config>
+
+  <Config
+    Name="RTSP"
+    Target="8554"
+    Default="8554"
+    Mode="tcp"
+    Description="Port your recorder reads the video from. If you change it, also set Address in links on the web2rtsp settings page, for example 192.168.1.5:18554."
+    Type="Port"
+    Display="always"
+    Required="true"
+    Mask="false">8554</Config>
+
+  <Config
+    Name="ONVIF"
+    Target="8101-8120"
+    Default="8101-8120"
+    Mode="tcp"
+    Description="Optional. One port per stream for recorders that add cameras by ONVIF. The first stream uses 8101, the second 8102, and so on. Keep both sides the same."
+    Type="Port"
+    Display="advanced"
+    Required="false"
+    Mask="false">8101-8120</Config>
+
+  <!-- ═══════════════════════
+       PATHS
+       ═══════════════════════ -->
+
+  <Config
+    Name="App Data"
+    Target="/config"
+    Default="/mnt/user/appdata/web2rtsp"
+    Mode="rw"
+    Description="Your streams, and a browser profile per stream with its cookies and sign-ins. Anyone who can read this folder can use those sign-ins."
+    Type="Path"
+    Display="always"
+    Required="true"
+    Mask="false">/mnt/user/appdata/web2rtsp</Config>
+
+  <!-- Mode "rw,slave" makes a remote share visible that is connected after the
+       container has started. It changes nothing for an ordinary folder. -->
+  <Config
+    Name="Backups"
+    Target="/backup"
+    Default=""
+    Mode="rw,slave"
+    Description="Optional. A folder for backups of your streams, such as /mnt/user/backups/web2rtsp, or a share of another computer under /mnt/remotes. When this is empty, backups go to the folder backups in App Data. They hold the camera login."
+    Type="Path"
+    Display="always"
+    Required="false"
+    Mask="false"></Config>
+
+  <!-- A Path and not a Device: Unraid refuses to start a container whose Device
+       field is empty or missing on the server. An empty Path is skipped. -->
+  <Config
+    Name="Intel or AMD GPU"
+    Target="/dev/dri"
+    Default=""
+    Mode="rw"
+    Description="Optional. Enter /dev/dri to encode captured pages and TV channels on an Intel or AMD GPU. Leave empty to use the CPU or an NVIDIA card."
+    Type="Path"
+    Display="always"
+    Required="false"
+    Mask="false"></Config>
+
+  <!-- ═══════════════════════
+       ENVIRONMENT VARIABLES
+       ═══════════════════════ -->
+
+  <Config
+    Name="Encoder (ENCODER)"
+    Target="ENCODER"
+    Default="auto|nvenc|vaapi|cpu"
+    Mode=""
+    Description="What encodes captured pages and TV channels. auto tries NVIDIA, then Intel/AMD, and uses the CPU when neither works. The web2rtsp page shows which one is in use."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false">auto</Config>
+
+  <Config
+    Name="Backups to keep (BACKUP_KEEP)"
+    Target="BACKUP_KEEP"
+    Default="30"
+    Mode=""
+    Description="A backup is made after every change. When there are more than this, the oldest is deleted."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false">30</Config>
+
+  <Config
+    Name="NVIDIA GPU (NVIDIA_VISIBLE_DEVICES)"
+    Target="NVIDIA_VISIBLE_DEVICES"
+    Default=""
+    Mode=""
+    Description="Optional. Needs the Nvidia Driver plugin. Enter the GPU id from its page, or all. Also add --runtime=nvidia to Extra Parameters."
+    Type="Variable"
+    Display="always"
+    Required="false"
+    Mask="false"></Config>
+
+  <Config
+    Name="NVIDIA capabilities (NVIDIA_DRIVER_CAPABILITIES)"
+    Target="NVIDIA_DRIVER_CAPABILITIES"
+    Default="all"
+    Mode=""
+    Description="Leave as all. Video encoding needs it."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false">all</Config>
+
+  <Config
+    Name="Web page password (UI_PASSWORD)"
+    Target="UI_PASSWORD"
+    Default=""
+    Mode=""
+    Description="Optional. Normally you choose the password on the first visit. While this is set it is used instead, which is also the way back in if you forget yours. Keep it set: without it the old password applies again."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="true"></Config>
+
+  <!-- No Timezone field on purpose: dockerMan already passes the server's own
+       timezone to every container as -e TZ, and a template TZ variable would
+       silently win over it. Pages see this timezone. -->
+
+  <Config
+    Name="PUID"
+    Target="PUID"
+    Default="99"
+    Mode=""
+    Description="User ID everything runs as. On each start the container gives App Data to PUID:PGID. The default 99 is Unraid's 'nobody'."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false">99</Config>
+
+  <Config
+    Name="PGID"
+    Target="PGID"
+    Default="100"
+    Mode=""
+    Description="Group ID everything runs as. The default 100 is Unraid's 'users'."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false">100</Config>
+
+</Container>

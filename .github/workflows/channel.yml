@@ -1,0 +1,79 @@
+name: One channel
+
+# Called by docker.yml, once for :latest and once for :dev.
+on:
+  workflow_call:
+    inputs:
+      branch:
+        required: true
+        type: string
+
+env:
+  # Image names must be lower case, unlike the account name.
+  IMAGE: ghcr.io/nightcrawler1016/web2rtsp:${{ inputs.branch == 'main' && 'latest' || 'dev' }}
+
+jobs:
+  image:
+    # Built and tested on both kinds of processor. arm64 is for the Raspberry Pi and the like.
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+
+    steps:
+      # Actions are pinned to commits because a tag can be moved to new code.
+      # Dependabot proposes the updates.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && inputs.branch || github.sha }}
+          persist-credentials: false
+
+      - id: version
+        run: echo "text=$(node -p "require('./package.json').version") (${{ inputs.branch }} $(git rev-parse --short HEAD))" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          pull: true
+          load: true
+          tags: web2rtsp:test
+          build-args: APP_VERSION=${{ steps.version.outputs.text }}
+
+      - name: Unit tests
+        run: docker run --rm --user 99 -v "$PWD/test:/app/test:ro" --entrypoint sh web2rtsp:test -c 'node --test test/unit/*.test.js'
+
+      - name: End-to-end test
+        run: node test/e2e/run.js
+
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Everything comes from the cache of the first build, so this is the tested image.
+      - name: Push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}-${{ matrix.arch }}
+          build-args: APP_VERSION=${{ steps.version.outputs.text }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+  # The tag that people use changes last, and only when both kinds passed every test.
+  publish:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: docker buildx imagetools create -t "$IMAGE" "$IMAGE-amd64" "$IMAGE-arm64"

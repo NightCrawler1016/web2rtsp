@@ -1,0 +1,15 @@
+{
+  "AutoplayAllowed": true,
+  "BackgroundModeEnabled": false,
+  "BrowserSignin": 0,
+  "ComponentUpdatesEnabled": false,
+  "DefaultGeolocationSetting": 2,
+  "DefaultNotificationsSetting": 2,
+  "DownloadRestrictions": 3,
+  "MetricsReportingEnabled": false,
+  "PasswordManagerEnabled": false,
+  "PromotionsEnabled": false,
+  "SyncDisabled": true,
+  "TranslateEnabled": false,
+  "URLBlocklist": ["file://*"]
+}

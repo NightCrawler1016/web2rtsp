@@ -1,0 +1,51 @@
+# web2rtsp
+
+Turns web pages into RTSP and ONVIF cameras. Node 22 ES modules, no build step, one Docker container for Unraid. Read README.md for what it does.
+
+## Map
+
+- `server/manager.js` owns all streams and keeps RTSP, ONVIF and network addresses in step with the settings
+- `server/stream.js` is the life cycle of one stream: find a direct feed, else capture the page
+- `server/browser.js` is one Chromium on its own virtual screen. `pagescripts.js` holds the functions that run inside pages, `clicks.js` decides which of the user's clicks are worth repeating
+- `server/feeds.js` recognises and checks feeds, `relay.js` lets one play on while its address is renewed, `pipeline.js` builds and watches ffmpeg, `encoder.js` picks GPU or CPU
+- `server/tuner.js` lists and checks the TV channels of an HDHomeRun. `public/js/tv.js` recognises their addresses, for the page and the server
+- `server/mediamtx.js` runs the RTSP server, `onvif.js` and `discovery.js` are the ONVIF side, `network.js` gives streams their own addresses
+- `server/backups.js` saves and restores the settings, `pictures.js` keeps the pictures of clicks
+- `public/` is plain HTML, CSS and JS modules
+
+## Working here
+
+- Branches: work on `dev`, then fast-forward `main`. CI builds `:dev` and `:latest`.
+- Check with `npm test`, then `docker build -t web2rtsp:test .` and `node test/e2e/run.js [scenario]`.
+- `web2rtsp.xml` and `docker-compose.yml` must offer the same settings and hardening.
+- This repository is public. Use made-up sites, stations and places in tests, comments and commit messages. `docs/screenshots` shows drawn cameras for the same reason.
+- Community Applications reads `web2rtsp.xml` and `ca_profile.xml` from `main`. Renaming the repository can get it removed there.
+
+## Things that look odd but are needed
+
+- A stream's `id`, `path` and `onvifPort` never change after creation. Recorders have them saved.
+- `sliced-threads=0`, no B-frames, one keyframe a second, AAC at 16 kHz mono: UniFi Protect shows green, silent or missing video otherwise.
+- Unknown ONVIF requests get an empty answer and not an error, because Synology 9.3 drops the camera on an error. `GET /` works without a login because Blue Iris asks for it.
+- Children start through `setpriv` so that only `network.js` ever holds NET_ADMIN.
+- Never start two browsers on one profile folder. `Stream.#change` makes opening and closing take turns.
+- A player's own button is pressed before `video.play()` is tried. Some players hang on a black picture the other way round.
+- The Unraid template has `/dev/dri` as a Path because an empty Device field stops the container from starting.
+
+## AI Architectural & Pragmatism Rules
+
+1. **YAGNI (You Aren't Gonna Need It):** Build ONLY the requested features. Do
+   not add unused abstraction layers, speculative hooks, unused helper
+   parameters, or future-proofing logic — unless omitting it would break
+   upgrades or persisted data (schema migrations, cache-busting and similar
+   plumbing are load-bearing, not speculative).
+2. **KISS (Keep It Simple):** Use native browser APIs before reaching for
+   libraries. Prefer flat, readable code with early returns over deeply nested
+   logic.
+3. **DRY Pragmatism:** Abstract logic when exact repetition occurs, but avoid
+   hasty abstractions for mildly similar UI components.
+4. **Single Responsibility:** Keep rendering/presentation separate from data
+   fetching, complex state, and heavy calculations — following the separation
+   pattern the codebase already uses (components + hooks in React; helper
+   functions/modules in vanilla JS or Python).
+5. **No Unused Code:** Do not output dead functions, unused variables, empty
+   handlers, or unreferenced imports.

@@ -1,0 +1,145 @@
+import { chooseChannel } from './channels.js';
+import { clickList, keptOf } from './clicks.js';
+import { getState, refresh } from './main.js';
+import { channelOf } from './tv.js';
+import { $, call, h, openForm, toast } from './ui.js';
+
+const dialog = $('#editor');
+const form = $('form', dialog);
+const { elements } = form;
+const TEXT = ['name', 'source', 'view', 'audio', 'cookieBanners', 'feedMatch', 'ip', 'reloadMinutes'];
+const NUMBERS = ['rotateSeconds', 'width', 'height', 'fps', 'zoom', 'bitrate'];
+const CHECKS = ['keepAlive', 'reencode'];
+let chosenName = ''; // of the TV channel chosen last, which another choice may replace
+const NEW = {
+  name: '', source: 'auto', view: 'video', audio: 'off', cookieBanners: 'decline', feedMatch: '', ip: '', reloadMinutes: 0,
+  rotateSeconds: 30, width: 1280, height: 720, fps: 15, zoom: 100, bitrate: 0, keepAlive: true, reencode: false,
+  pages: [{ url: '', selector: '', clicks: [], video: false }],
+};
+
+const IP_HELP = {
+  macvlan: 'Gives this camera its own IP and MAC address, which UniFi Protect needs for more than one camera. Use a free address outside your router\'s DHCP range.',
+  ipvlan: 'Gives this camera its own IP address. Your Docker network is ipvlan, so all addresses share one MAC and UniFi Protect may mix the cameras up. See the README for macvlan.',
+  other: 'Needs the container on a custom network such as br0. On the current network, leave this empty and use the camera\'s own ONVIF port.',
+};
+
+/** Add a stream, or edit one that already has an id. */
+export function openEditor(stream = NEW) {
+  $('h2', dialog).textContent = stream.id ? `Edit ${stream.name}` : 'Add stream';
+  for (const key of [...TEXT, ...NUMBERS]) elements[key].value = stream[key];
+  for (const key of CHECKS) elements[key].checked = stream[key];
+  const reload = elements.reloadMinutes;
+  if (reload.selectedIndex < 0) {
+    reload.append(new Option(`Every ${stream.reloadMinutes} minutes`, stream.reloadMinutes));
+    reload.value = stream.reloadMinutes;
+  }
+  const size = `${stream.width}x${stream.height}`;
+  elements.size.value = size;
+  if (elements.size.selectedIndex < 0) elements.size.value = 'custom';
+  $('#page-list').replaceChildren(...stream.pages.map(page => pageRow(page, stream)));
+  showFeeds(stream.status?.feeds ?? []);
+  $('#ip-help').textContent = IP_HELP[getState().networkMode];
+  $('#advanced').open = false;
+  arrange();
+  openForm(dialog, async () => {
+    const body = { pages: readPages() };
+    for (const key of [...TEXT, ...NUMBERS]) body[key] = elements[key].value;
+    for (const key of CHECKS) body[key] = elements[key].checked;
+    if (stream.id) await call('PUT', `streams/${stream.id}`, body);
+    else await call('POST', 'streams', body);
+    toast(stream.id ? 'Saved' : 'Stream added');
+    refresh();
+  });
+}
+
+function pageRow(page, { width, height }) {
+  const { url, selector, clicks } = page;
+  const input = h('input', { type: 'text', inputMode: 'url', value: url, placeholder: 'https://example.com/harbor-cam', required: true, spellcheck: false });
+  input.setAttribute('aria-label', 'Page address');
+  const remove = h('button', { type: 'button' }, 'Remove');
+  const row = h('div', { className: 'page-row' }, input, remove);
+  row.page = { ...page };
+  input.addEventListener('input', arrange);
+  remove.onclick = () => {
+    row.remove();
+    arrange();
+  };
+  if (selector) {
+    const forget = h('button', { type: 'button', className: 'link' }, 'Forget it');
+    const note = h('small', {}, 'Filled with the part of the page you picked. ', forget);
+    forget.onclick = () => {
+      row.page.selector = '';
+      note.remove();
+    };
+    row.append(note);
+  }
+  if (clicks.length) {
+    const saved = h('details', {}, h('summary', {}, clicks.length === 1 ? '1 click is repeated' : `${clicks.length} clicks are repeated`),
+      h('small', {}, 'Untick the ones to remove. To add or change clicks, open the live browser.'),
+      clickList(clicks, { width, height, pages: [page] }));
+    row.append(saved);
+    // They belong to this address and nothing else.
+    input.addEventListener('input', () => saved.remove(), { once: true });
+  }
+  return row;
+}
+
+const readPages = () => [...$('#page-list').children].map(row => {
+  const list = $('.clicks', row);
+  const kept = list ? keptOf(list) : [];
+  // The last click is what usually opened the video, which is not expected back without it.
+  return { ...row.page, url: $('input', row).value, clicks: row.page.clicks.filter((_, i) => kept[i]), video: row.page.video && kept.at(-1) };
+});
+
+/** Show only the fields that matter for the current choices. */
+function arrange() {
+  const rows = [...$('#page-list').children];
+  for (const row of rows) $('button', row).hidden = rows.length === 1;
+  $('#rotate-field').hidden = rows.length === 1;
+  // Several pages are always captured, since a feed belongs to one of them.
+  const isTv = Boolean(rows.length === 1 && channelOf($('input', rows[0]).value));
+  for (const field of dialog.querySelectorAll('.page-only')) field.hidden = isTv;
+  $('#source-field').hidden = rows.length > 1 || isTv;
+  $('#add-page').hidden = isTv;
+  // It replaces the page, which nobody expects of a whole rotation.
+  $('#choose-channel').hidden = rows.length > 1;
+  $('#tv-note').hidden = !isTv;
+  // Nobody could correct a wrong value while it is hidden.
+  if (isTv) elements.zoom.value = NEW.zoom;
+  for (const field of dialog.querySelectorAll('.custom-size')) field.hidden = elements.size.value !== 'custom';
+}
+
+function showFeeds(feeds) {
+  $('#feed-choices').replaceChildren(...feeds.slice(0, 12).map(({ url, type }) => {
+    const { hostname, pathname } = new URL(url);
+    const button = h('button', { type: 'button', className: 'link' }, `Found ${type.toUpperCase()}: ${hostname}${pathname}`);
+    button.onclick = () => { elements.feedMatch.value = pathname; };
+    return button;
+  }));
+}
+
+// A field with a wrong value has to be visible for the browser to point at it.
+dialog.addEventListener('invalid', event => {
+  const section = event.target.closest('details');
+  if (section) section.open = true;
+}, { capture: true });
+elements.size.onchange = () => {
+  if (elements.size.value !== 'custom') [elements.width.value, elements.height.value] = elements.size.value.split('x');
+  arrange();
+};
+$('#add-page').onclick = () => {
+  $('#page-list').append(pageRow(NEW.pages[0], NEW));
+  arrange();
+  $('#page-list').lastElementChild.firstElementChild.focus();
+};
+$('#choose-channel').onclick = () => chooseChannel($('#page-list input').value, ({ url, name }) => {
+  // TV without sound, or as jerky as a traffic camera, is rarely what someone wants.
+  if ($('#tv-note').hidden) {
+    elements.fps.value = 30;
+    if (elements.audio.value === 'off') elements.audio.value = 'g711';
+  }
+  $('#page-list').replaceChildren(pageRow({ ...NEW.pages[0], url }, NEW));
+  if (!elements.name.value || elements.name.value === chosenName) elements.name.value = name;
+  chosenName = name;
+  arrange();
+});

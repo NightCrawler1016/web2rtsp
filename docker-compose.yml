@@ -1,0 +1,55 @@
+services:
+  web2rtsp:
+    image: ghcr.io/nightcrawler1016/web2rtsp:${WEB2RTSP_TAG:-latest}
+    build: .
+    container_name: web2rtsp
+    restart: unless-stopped
+    ports:
+      - "8080:8080"           # web page
+      - "8554:8554"           # RTSP
+      - "8101-8120:8101-8120" # ONVIF, one port per stream (optional)
+    volumes:
+      - ./config:/config
+      # Backups of your streams. Can be a share of another computer, such as /mnt/nas/web2rtsp.
+      # If that may connect after Docker has started, put :slave behind /backup.
+      - ${BACKUP_DIR:-./backups}:/backup
+    environment:
+      # Your time zone, such as Europe/Berlin. Pages show their times in it.
+      - TZ=${TZ:-Etc/UTC}
+      # Owner of ./config. Unraid: 99 and 100. Plain Linux: usually 1000 and 1000.
+      - PUID=1000
+      - PGID=1000
+      # Optional. Overrides the password chosen on first visit.
+      - UI_PASSWORD=${UI_PASSWORD:-}
+      # auto, nvenc, vaapi or cpu
+      - ENCODER=${ENCODER:-auto}
+      # How many backups to keep
+      - BACKUP_KEEP=${BACKUP_KEEP:-30}
+    # Ten browsers need more shared memory and processes than Docker's defaults.
+    shm_size: 2g
+    pids_limit: 8192
+    # Intel or AMD GPU:
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # NVIDIA GPU. Also add NVIDIA_DRIVER_CAPABILITIES=all under environment:
+    # gpus: all
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN        # take ownership of /config
+      - DAC_OVERRIDE # read /config whoever owns it
+      - FOWNER
+      - SETUID       # switch to PUID and PGID
+      - SETGID
+      - SETPCAP      # drop capabilities for the app and its browsers
+      - NET_ADMIN    # give a stream its own address (only on a br0-style network)
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    # Needed when streams have their own addresses, so each answers with its own MAC.
+    sysctls:
+      - net.ipv4.conf.all.arp_ignore=1
+      - net.ipv4.conf.all.arp_announce=2
+      - net.ipv4.conf.all.rp_filter=2

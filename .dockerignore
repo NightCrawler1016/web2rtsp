@@ -1,0 +1,11 @@
+.git
+.github
+.claude
+node_modules
+config
+backups
+docs
+test
+*.md
+*.xml
+docker-compose.yml

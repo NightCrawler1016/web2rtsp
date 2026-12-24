@@ -1,0 +1,30 @@
+name: Test, build and push the image
+
+on:
+  push:
+    branches: [main, dev]
+  # Weekly rebuild of both channels. The image contains a web browser that opens
+  # pages from the internet, so its security updates should not wait for the
+  # next code change. Nothing is pushed unless every test passes.
+  schedule:
+    - cron: '41 5 * * 1' # Mondays 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  channel:
+    if: github.event_name == 'schedule' || github.ref_name == 'main' || github.ref_name == 'dev'
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main", "dev"]' || format('["{0}"]', github.ref_name)) }}
+    # One run per tag at a time, and never cancelled halfway through a push.
+    concurrency:
+      group: image-${{ matrix.branch }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/channel.yml
+    with:
+      branch: ${{ matrix.branch }}
