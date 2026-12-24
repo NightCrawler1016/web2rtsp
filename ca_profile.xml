@@ -1,8 +1,0 @@
-<?xml version="1.0"?>
-<CommunityApplications>
-  <Profile>
-NightCrawler1016 makes small self-hosted tools that run in Docker and are set up in a web page. All of them are open source, and support is given in the GitHub issues of each project.
-  </Profile>
-  <Icon>https://raw.githubusercontent.com/NightCrawler1016/web2rtsp/main/public/icon.png</Icon>
-  <WebPage>https://github.com/NightCrawler1016</WebPage>
-</CommunityApplications>

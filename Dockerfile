@@ -18,7 +18,7 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
       chromium tigervnc-standalone-server matchbox-window-manager pulseaudio pulseaudio-utils ffmpeg mesa-va-drivers \
       $([ "$(dpkg --print-architecture)" != amd64 ] || echo intel-media-va-driver-non-free i965-va-driver-shaders) \
       fonts-liberation fonts-noto-core fonts-droid-fallback fonts-noto-color-emoji \
-      iproute2 iputils-ping tini ca-certificates \
+      iproute2 tini ca-certificates \
  && dpkg --purge --force-depends perl perl-modules-5.40 libperl5.40 iso-codes \
  && rm -rf /var/lib/apt/lists/* /usr/lib/chromium/libVkLayer_khronos_validation.so
 
