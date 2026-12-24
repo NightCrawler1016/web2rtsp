@@ -5,7 +5,7 @@
 # web2rtsp
 
 **Turns web pages into RTSP and ONVIF cameras.**<br>
-For Blue Iris, UniFi Protect, Synology Surveillance Station and other recorders. All in one Docker container.
+For Blue Iris, UniFi Protect, Synology Surveillance Station and other recorders. All in one container, for Unraid, Proxmox and Docker.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Tests](https://github.com/NightCrawler1016/web2rtsp/actions/workflows/docker.yml/badge.svg?branch=main)](https://github.com/NightCrawler1016/web2rtsp/actions/workflows/docker.yml)
@@ -45,7 +45,7 @@ wget -O /boot/config/plugins/dockerMan/templates-user/my-web2rtsp.xml https://ra
 
 On the Docker page, press **Check for Updates**, then **apply update** under web2rtsp. Your streams and sign-ins are kept. The version is at the bottom of **Settings** in web2rtsp.
 
-With Docker Compose, run `docker compose pull` and then `docker compose up -d` in the folder of `docker-compose.yml`.
+With Docker Compose, run `docker compose pull` and then `docker compose up -d` in the folder of `docker-compose.yml`. On Proxmox, [a few commands](docs/proxmox.md#updating) do it.
 
 To try new versions first, change the repository to `ghcr.io/nightcrawler1016/web2rtsp:dev`.
 
@@ -58,6 +58,16 @@ docker compose up -d
 ```
 
 Then open `http://your-server-ip:8080` and choose a password.
+
+### On Proxmox
+
+Proxmox VE 9.2 and newer run the image without Docker, as a container of their own:
+
+1. Click the storage **local**, then **CT Templates → Pull from OCI Registry**, and download `ghcr.io/nightcrawler1016/web2rtsp` with the tag `latest`.
+2. Press **Create CT** and choose that image. Add a disk with the path `/config`, at least 2048 MiB of memory, and an address or DHCP.
+3. Start it, open `http://address-of-the-container:8080` and choose a password.
+
+The [guide for Proxmox](docs/proxmox.md) has every step, the same as commands to paste, and how to update, use a GPU and connect UniFi Protect.
 
 ### Raspberry Pi and other small computers
 
@@ -144,7 +154,7 @@ Every change to your streams or the camera login is backed up within ten minutes
 
 ## UniFi Protect
 
-Protect needs a separate network address, with its own MAC, for every camera. web2rtsp can create them, but only when the container is on a Docker network of type **macvlan**:
+Protect needs a separate network address, with its own MAC, for every camera. web2rtsp can create them. On Proxmox this works [without preparation](docs/proxmox.md#unifi-protect). With Docker, the container has to be on a network of type **macvlan**:
 
 1. In Unraid, go to **Settings → Docker** and look at **Docker custom network type**. New installs use ipvlan, which gives every address the same MAC.
 2. If it says ipvlan, stop Docker there, choose **macvlan**, and start Docker again. Unraid recommends macvlan only together with **Settings → Network Settings → Enable bridging: No**, because it can crash the server otherwise. Turning bridging off affects the whole server, including virtual machines, so plan it. The network is then called `eth0` or `bond0` instead of `br0`.
@@ -160,7 +170,7 @@ Direct feeds need no GPU. For captured pages and TV channels:
 - **Intel or AMD:** enter `/dev/dri` in the **Intel or AMD GPU** field.
 - **NVIDIA:** install the Nvidia Driver plugin, add `--runtime=nvidia` to **Extra Parameters**, and enter `all` or the GPU id in the **NVIDIA GPU** field. GeForce cards limit how many videos they encode at once. Streams over the limit use the CPU.
 
-The top of the page shows what is in use.
+On Proxmox, [pass the device through](docs/proxmox.md#gpu). The top of the page shows what is in use.
 
 ## Good to know
 
@@ -178,7 +188,7 @@ The top of the page shows what is in use.
 
 - The page has a password, and recorders need the camera login shown on the settings page. RTSP and the page are not encrypted, so keep both on your own network or a VPN, or put a reverse proxy with HTTPS in front of the page.
 - `/config` holds browser sign-ins and the camera password. Treat it like a password file.
-- The container runs as an ordinary user with a read-only system and without the usual Docker permissions. The one unusual permission it asks for, `NET_ADMIN`, is only used to give streams their own network address. Chromium's own sandbox cannot run under Docker's default rules, so the container is what separates pages from the server. Only stream sites you trust.
+- The container runs as an ordinary user with a read-only system and without the usual Docker permissions. The one unusual permission it asks for, `NET_ADMIN`, is only used to give streams their own network address. Chromium's own sandbox cannot run under Docker's default rules, so the container is what separates pages from the server. On Proxmox the system is not read-only, but the container is unprivileged and Chromium's sandbox works. Only stream sites you trust.
 - The image is rebuilt every week for browser security updates. [Update](#updating) now and then.
 - Found a security problem? Please [report it privately](https://github.com/NightCrawler1016/web2rtsp/security/advisories/new) and not in an issue.
 

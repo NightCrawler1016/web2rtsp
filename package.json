@@ -1,6 +1,6 @@
 {
   "name": "web2rtsp",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "private": true,
   "description": "Turn web pages into RTSP and ONVIF cameras",
   "author": "NightCrawler1016",

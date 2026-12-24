@@ -15,6 +15,7 @@ const IMAGE = process.env.E2E_IMAGE || 'web2rtsp:test';
 const SITE_IMAGE = process.env.E2E_SITE_IMAGE || IMAGE;
 const APP = 'w2r-e2e-app';
 const SITE = 'w2r-e2e-site';
+const LXC = 'w2r-e2e-lxc';
 const NETWORK = 'w2r-e2e-net';
 const VOLUME = 'w2r-e2e-config';
 const BACKUPS = 'w2r-e2e-backup';
@@ -62,7 +63,7 @@ async function mustDocker(args) {
 const publishedUrl = async container => `http://${(await mustDocker(['port', container, '8080/tcp'])).split('\n')[0]}`;
 
 async function cleanUp() {
-  await docker(['rm', '-f', '-v', APP, SITE]);
+  await docker(['rm', '-f', '-v', APP, SITE, LXC]);
   await Promise.all([docker(['network', 'rm', NETWORK]), docker(['volume', 'rm', VOLUME, BACKUPS])]);
 }
 
@@ -612,6 +613,30 @@ const scenarios = {
     await sleep(1000);
     const alive = await fetch(`${appUrl}/api/health`).then(res => res.ok, () => false);
     t.check('clients that vanish while connecting do no harm', alive);
+  },
+
+  // Proxmox runs the image as an LXC container, without a restart policy and with its network card on the LAN.
+  async proxmox(t) {
+    await mustDocker(['run', '-d', '--name', LXC, '--network', NETWORK, '-p', '127.0.0.1::8080', '--cap-add', 'NET_ADMIN', '-e', 'container=lxc', '-e', `UI_PASSWORD=${UI_PASSWORD}`, IMAGE]);
+    const url = await publishedUrl(LXC);
+    const isUp = () => waitFor(() => answers(`${url}/api/state`, 401), 40, 300);
+    t.check('starts', await isUp());
+    const post = (route, body, cookie = '') => fetch(url + route, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const cookie = (await post('/api/login', { password: UI_PASSWORD })).headers.get('set-cookie').split(';')[0];
+    const ip = (await mustDocker(['inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', LXC])).replace(/\d+$/, '200');
+    await post('/api/streams', { ip, pages: [{ url: `${PAGES}/live` }] }, cookie);
+    const { streams: [{ network }] } = await fetch(`${url}/api/state`, { headers: { cookie } }).then(res => res.json());
+    const { status } = await onvif(`http://${ip}/onvif/device_service`, '<GetSystemDateAndTime xmlns="http://www.onvif.org/ver10/device/wsdl"/>', '').catch(err => ({ status: err.message }));
+    t.check('a stream can have its own address', !network.error && status === 200, network.error || `${ip} answered ${status}`);
+
+    await docker(['exec', LXC, 'pkill', '-9', '-x', 'node']);
+    await sleep(1000);
+    t.check('starts again by itself after a crash', await isUp());
+    const began = Date.now();
+    await docker(['stop', '-t', '30', LXC]);
+    const seconds = (Date.now() - began) / 1000;
+    const exitCode = await mustDocker(['inspect', '-f', '{{.State.ExitCode}}', LXC]);
+    t.check('and still stops cleanly', seconds < 15 && exitCode === '0', `${seconds.toFixed(1)} s, exit code ${exitCode}`);
   },
 
   // Changes all streams, so it only starts when the other scenarios are done.

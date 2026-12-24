@@ -1,6 +1,6 @@
 # web2rtsp
 
-Turns web pages into RTSP and ONVIF cameras. Node 22 ES modules, no build step, one Docker container for Unraid. Read README.md for what it does.
+Turns web pages into RTSP and ONVIF cameras. Node 22 ES modules, no build step, one container for Unraid, Docker and Proxmox. Read README.md for what it does.
 
 ## Map
 
@@ -11,6 +11,7 @@ Turns web pages into RTSP and ONVIF cameras. Node 22 ES modules, no build step, 
 - `server/tuner.js` lists and checks the TV channels of an HDHomeRun. `public/js/tv.js` recognises their addresses, for the page and the server
 - `server/mediamtx.js` runs the RTSP server, `onvif.js` and `discovery.js` are the ONVIF side, `network.js` gives streams their own addresses
 - `server/backups.js` saves and restores the settings, `pictures.js` keeps the pictures of clicks
+- `docker/entrypoint.sh` starts it all. `$container` is `lxc` on Proxmox, where it does what Docker does by its settings
 - `public/` is plain HTML, CSS and JS modules
 
 ## Working here
@@ -19,7 +20,8 @@ Turns web pages into RTSP and ONVIF cameras. Node 22 ES modules, no build step, 
 - Check with `npm test`, then `docker build -t web2rtsp:test .` and `node test/e2e/run.js [scenario]`.
 - `web2rtsp.xml` and `docker-compose.yml` must offer the same settings and hardening.
 - This repository is public. Use made-up sites, stations and places in tests, comments and commit messages. `docs/screenshots` shows drawn cameras for the same reason.
-- Community Applications reads `web2rtsp.xml` and `ca_profile.xml` from `main`. Renaming the repository can get it removed there.
+- Community Applications reads a copy of `web2rtsp.xml` in the repository `unraid-ca`, so change it there too. Renaming either repository can get web2rtsp removed there.
+- Try the commands of `docs/proxmox.md` on a real Proxmox after changing them.
 
 ## Things that look odd but are needed
 

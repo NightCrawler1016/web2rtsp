@@ -58,6 +58,9 @@ export class CameraNetwork {
       this.#parent = { dev, gateway: route?.gateway, ip: local, prefix: prefixlen, mac: link.address };
       const kind = link.linkinfo?.info_kind;
       if (kind === 'macvlan' || kind === 'ipvlan') this.mode = kind;
+      // On Proxmox the container is connected to the LAN like a virtual machine. With Docker, the same
+      // kind of interface leads to a network inside the server.
+      else if (kind === 'veth' && process.env.container === 'lxc') this.mode = 'macvlan';
       this.#blocked = this.#findBlocker();
       if (!this.#blocked) await this.#removeLeftovers();
     } catch (err) {
