@@ -70,7 +70,7 @@ Paste this into the shell of the node, with the number of your container in the 
   storage=$(pct config $old | sed -n 's/^rootfs: \([^:]*\):.*/\1/p')
   mapfile -t settings < <(pct config $old | sed -nE 's/^(hostname|cores|cpulimit|cpuunits|memory|swap|net[0-9]+|dev[0-9]+|nameserver|searchdomain|features|onboot|startup|tags): (.*)/--\1\n\2/p; s/^(mp[0-9]+): (\/.*)/--\1\n\2/p')
   pct create $new $template --unprivileged 1 --rootfs $storage:8 "${settings[@]}"
-  grep -E '^lxc\.(environment\.runtime|console\.logfile):' /etc/pve/lxc/$old.conf | grep -vE ': (PATH|NODE_ENV|APP_VERSION)=' >> /etc/pve/lxc/$new.conf || true
+  grep '^lxc\.environment\.runtime:' /etc/pve/lxc/$old.conf | grep -vE ': (PATH|NODE_ENV|APP_VERSION)=' >> /etc/pve/lxc/$new.conf || true
   cp /etc/pve/firewall/$old.fw /etc/pve/firewall/$new.fw 2>/dev/null || true
   pct shutdown $old || pct status $old | grep -q stopped
   pct set $old --onboot 0
@@ -131,11 +131,6 @@ pct set 100 --mp1 /mnt/web2rtsp-backups,mp=/backup
 ## When something does not work
 
 - **"refusing to override existing file":** the image was pulled before. Remove `web2rtsp_latest.tar` under **CT Templates** first.
-- **The log** is in the **Console** of the container, but only from the moment you open it. To keep it in a file, add this line to `/etc/pve/lxc/100.conf` and restart the container. The file is never shortened, so remove the line when you are done:
-
-  ```
-  lxc.console.logfile: /var/log/web2rtsp.log
-  ```
-
+- **The log** is in the **Console** of the container. The last 1000 lines appear about two seconds after you open it. If it stays empty, press Enter.
 - **The container does not start:** `pct start 100 --debug` shows why.
 - **A shell inside the container:** `pct enter 100`

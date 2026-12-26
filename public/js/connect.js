@@ -3,13 +3,17 @@ import { $, copyRow, h } from './ui.js';
 
 const dialog = $('#connect');
 
+/** Where the video of a stream is. A new stream has no network address of its own yet. */
+export function rtspServer({ network }) {
+  const [publicHost, publicPort] = getState().settings.publicAddress.split(':');
+  const ownIp = network && !network.error ? network.ip : '';
+  return { ownIp, host: ownIp || publicHost || location.hostname, port: (!ownIp && publicPort) || 8554 };
+}
+
 /** Every address and login a recorder could need for one stream. */
 function addresses(stream) {
-  const { cameraUser: user, cameraPassword: password, publicAddress } = getState().settings;
-  const [publicHost, publicPort] = publicAddress.split(':');
-  const ownIp = stream.network && !stream.network.error ? stream.network.ip : '';
-  const host = ownIp || publicHost || location.hostname;
-  const port = (!ownIp && publicPort) || 8554;
+  const { cameraUser: user, cameraPassword: password } = getState().settings;
+  const { ownIp, host, port } = rtspServer(stream);
   const login = user && `${encodeURIComponent(user)}:${encodeURIComponent(password)}@`;
   const onvifPort = ownIp ? 80 : stream.onvifPort;
   return {

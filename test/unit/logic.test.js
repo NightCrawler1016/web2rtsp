@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'web2rtsp-'));
 process.env.DATA_DIR = dir;
@@ -13,6 +15,7 @@ const { isControl, isOptional, isPreparation, stepsFrom } = await import('../../
 const { BadRequest, cleanBackup, cleanSettings, cleanStream, cleanUrl, loadConfig, makeBackup, saveConfig } = await import('../../server/config.js');
 const { cookieHeader, parseCookies, toFfmpegCookies } = await import('../../server/cookies.js');
 const { bestVariant, dashIsSafe, expiryOf, looksLikeFeed, parsePlaylist, withFullAddresses } = await import('../../server/feeds.js');
+const { logHistory, logger } = await import('../../server/log.js');
 const { dropOldPictures, pictureFile, savePicture } = await import('../../server/pictures.js');
 const { canCopy, feedArgs } = await import('../../server/pipeline.js');
 const { CPU } = await import('../../server/encoder.js');
@@ -51,10 +54,26 @@ test('a new stream gets defaults, a name, a path and a port of its own', () => {
 
 test('editing keeps what recorders rely on', () => {
   const [stream] = config.streams;
-  const edited = cleanStream({ name: 'Harbor', id: 'x', path: 'y', onvifPort: 1, width: 1281 }, stream);
+  const edited = cleanStream({ name: 'Harbor', id: 'x', onvifPort: 1, width: 1281 }, stream);
   assert.deepEqual([edited.id, edited.path, edited.onvifPort], [stream.id, stream.path, stream.onvifPort]);
   assert.equal(edited.name, 'Harbor');
   assert.equal(edited.width, 1280);
+});
+
+test('the address for recorders can be chosen', () => {
+  const [stream] = config.streams;
+  const other = { ...stream, id: '0123abcd', name: 'Pier', path: 'pier' };
+  const pathOf = (input, existing = stream) => cleanStream({ ...page('https://a.example'), ...input }, existing, [stream, other]).path;
+  assert.equal(pathOf({ path: 'Harbor Café/2 ' }), 'harbor-cafe-2');
+  assert.equal(pathOf({ path: '', name: 'Harbor' }), 'harbor', 'an empty one comes from the name');
+  assert.equal(pathOf({ path: '', name: 'Pier' }), 'pier-2');
+  assert.equal(pathOf({ path: '', name: 'All' }), 'all-2', 'the RTSP server needs that word itself');
+  assert.throws(() => pathOf({ path: 'ALL' }), /cannot be used/);
+  assert.equal(pathOf({ path: stream.path }), stream.path, 'its own is not taken');
+  assert.equal(pathOf({ path: 'pond', name: 'Harbor' }, undefined), 'pond', 'also of a new stream');
+  assert.throws(() => pathOf({ path: 'PIER' }), /already used by "Pier"/);
+  const long = { ...stream, path: 'a'.repeat(43) };
+  assert.equal(pathOf({ path: long.path }, long), long.path, 'one from before is never cut');
 });
 
 test('bad stream settings are refused', () => {
@@ -333,4 +352,36 @@ test('a feed goes on at its new address', async () => {
   over.close();
   site.close();
   assert.equal(withFullAddresses('#EXTM3U', 'https://a.example'), '#EXTM3U');
+});
+
+test('a console that was just opened gets the log since the start', { skip: process.platform !== 'linux' }, async () => {
+  const file = fileURLToPath(new URL('../../server/console.js', import.meta.url));
+  // "script" gives it a terminal, as Proxmox does.
+  const proc = spawn('script', ['-qec', `node ${file} sh -c 'echo first; seq 2000; echo last >&2; exec sleep 60'`, '/dev/null']);
+  const answered = async (answer, expected) => {
+    let seen = '';
+    const look = chunk => { seen += chunk; };
+    proc.stdout.on('data', look);
+    if (answer) proc.stdin.write(answer);
+    for (let tries = 0; tries < 60 && !expected.test(seen); tries += 1) await new Promise(resolve => { setTimeout(resolve, 100); });
+    proc.stdout.off('data', look);
+    assert.match(seen, expected, answer);
+    return seen;
+  };
+  try {
+    await answered('', /first\r\n1\r\n[^]*2000[^]*\x1b\[\?2004\$p/);
+    const again = await answered('\x1b[?2004;2$y', /\x1b\[2J[^]*last\r\n/);
+    assert.match(again, /\x1b\[\?2004h1\d\d\d\r\n/, 'only the newest lines');
+    assert.equal(again.match(/\r\n/g).length, 1000);
+    await answered('\r', /\x1b\[2J[^]*last\r\n/);
+    const quiet = await answered('\x1b[?2004;1$y', /\?2004\$p/);
+    assert.doesNotMatch(quiet, /last/, 'a console that has it already is left alone');
+  } finally {
+    proc.kill();
+  }
+});
+
+test('text of a page cannot give orders to a terminal', () => {
+  logger('orders').info('Clicked "\x1b[?2004l\x9bkeep watching"\nand more');
+  assert.equal(logHistory('orders')[0].message, 'Clicked "[?2004lkeep watching"\nand more');
 });

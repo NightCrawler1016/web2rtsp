@@ -77,10 +77,11 @@ export class BrowserSession {
     this.gone.catch(() => { this.dead = true; });
   }
 
-  static async open(cfg, dir, log) {
+  /** The signal ends a start that is not wanted any more. */
+  static async open(cfg, dir, log, signal) {
     const session = new BrowserSession(cfg, dir, log);
     try {
-      await session.#launch();
+      await session.#launch(signal);
       return session;
     } catch (err) {
       await session.close();
@@ -88,7 +89,8 @@ export class BrowserSession {
     }
   }
 
-  async #launch() {
+  async #launch(signal) {
+    signal.throwIfAborted();
     const { width, height } = this.cfg;
     for (this.display = 10; displays.has(this.display); this.display += 1);
     displays.add(this.display);
@@ -112,7 +114,12 @@ export class BrowserSession {
     // another computer is using the profile and refuses to start.
     for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) rmSync(path.join(profile, name), { force: true });
 
-    this.#browser = await puppeteer.launch({
+    signal.throwIfAborted();
+    // Only for the start. Later there are sign-ins to save, so close() ends the browser.
+    const starting = new AbortController();
+    const giveUp = () => starting.abort();
+    signal.addEventListener('abort', giveUp);
+    const launching = puppeteer.launch({
       executablePath: CHROMIUM,
       userDataDir: profile,
       headless: false,
@@ -121,6 +128,8 @@ export class BrowserSession {
       handleSIGINT: false,
       handleSIGTERM: false,
       handleSIGHUP: false,
+      signal: starting.signal,
+      waitForInitialPage: false, // or it waits 30 seconds for the page of a browser that the signal has ended
       env: { ...process.env, ...env, ...this.speaker?.env },
       // The first adds a notice bar to the picture, the second lets every page open pop-ups.
       ignoreDefaultArgs: ['--enable-automation', '--disable-popup-blocking'],
@@ -135,6 +144,19 @@ export class BrowserSession {
         ...(await sandboxWorks ? [] : ['--no-sandbox', '--test-type']),
       ],
     });
+    try {
+      const browser = await launching;
+      await browser.waitForTarget(target => target.type() === 'page', { signal: starting.signal }).catch(async err => {
+        await browser.close(); // until it is gone, no other may use the profile
+        throw err;
+      });
+      this.#browser = browser;
+    } catch (err) {
+      signal.throwIfAborted();
+      throw err;
+    } finally {
+      signal.removeEventListener('abort', giveUp);
+    }
     this.#browser.on('disconnected', () => this.#fail(new Error('The browser closed unexpectedly')));
     this.#browser.on('targetcreated', target => this.#onTarget(target));
     await this.#restoreCookies();

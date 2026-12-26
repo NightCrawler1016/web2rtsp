@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { isIPv4 } from 'node:net';
 import path from 'node:path';
+import { freePath, pathFrom, RESERVED } from '../public/js/paths.js';
 import { channelOf } from '../public/js/tv.js';
 
 export const DATA_DIR = process.env.DATA_DIR || '/config';
@@ -95,12 +96,16 @@ export function cleanUrl(value) {
   return url.href;
 }
 
-function uniquePath(name) {
-  const base = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'stream';
-  const taken = new Set(config.streams.map(s => s.path));
-  let candidate = base;
-  for (let n = 2; taken.has(candidate); n += 1) candidate = `${base}-${n}`;
-  return candidate;
+/** The path is what recorders have saved, so it only changes when the user asks for another one. An empty one comes from the name. */
+function cleanPath(input, name, existing, others) {
+  if (existing && (input === undefined || input === existing.path)) return existing.path;
+  const free = others.filter(s => s.id !== existing?.id);
+  const path = pathFrom(text(input, 100, 'Address for recorders'));
+  if (!path) return freePath(name, free);
+  if (path === RESERVED) throw new BadRequest(`The address "${path}" cannot be used`);
+  const clash = free.find(s => s.path === path);
+  if (clash) throw new BadRequest(`The address "${path}" is already used by "${clash.name}"`);
+  return path;
 }
 
 function freeOnvifPort() {
@@ -147,8 +152,7 @@ export function cleanStream(input, existing, others = config.streams) {
   return {
     id: existing?.id ?? randomBytes(4).toString('hex'),
     name,
-    // The path is what recorders have saved, so renaming a stream keeps it.
-    path: existing?.path ?? uniquePath(name),
+    path: cleanPath(input.path, name, existing, others),
     onvifPort: existing?.onvifPort ?? freeOnvifPort(),
     enabled: Boolean(merged.enabled),
     pages,

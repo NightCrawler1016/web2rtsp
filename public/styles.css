@@ -109,6 +109,9 @@ menu { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; ma
 .check input { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
 .unit { display: flex; align-items: center; gap: .5rem; font-weight: 400; color: var(--quiet); }
 .unit input { max-width: 7rem; color: var(--text); }
+#path-field { display: grid; gap: .5rem; }
+#path-field input { max-width: none; flex: 1 1 10rem; }
+#path-start { overflow-wrap: anywhere; }
 fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: .5rem; min-width: 0; }
 legend { font-weight: 500; padding: 0 0 .3rem; }
 .links { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; }
@@ -116,6 +119,10 @@ legend { font-weight: 500; padding: 0 0 .3rem; }
 .page-row { display: grid; grid-template-columns: 1fr auto; gap: .5rem; margin-bottom: .5rem; }
 .page-row small, .page-row details { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .page-row summary { font-weight: 500; font-size: .9rem; }
+
+.choices { display: grid; gap: .5rem; max-height: 50dvh; overflow: auto; padding-top: 1rem; border-top: 1px solid var(--line); }
+#delete-several .check { display: flex; align-items: center; gap: .6rem; overflow-wrap: anywhere; cursor: pointer; }
+#delete-several .check input { flex: none; }
 
 .clicks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: .8rem; }
 .page-row .clicks { margin-top: .6rem; }

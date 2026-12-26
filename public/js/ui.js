@@ -51,20 +51,31 @@ export function h(tag, props, ...children) {
 export function openForm(dialog, save) {
   const form = $('form', dialog);
   showError(form, '');
-  form.onsubmit = async event => {
+  // The user can close a dialog that is still saving, and open it again for something else.
+  form.release?.();
+  const submit = async event => {
     event.preventDefault();
     const button = event.submitter ?? $('button.primary, button.danger', form);
+    const label = button.textContent;
+    const isOpen = () => dialog.open && form.onsubmit === submit;
+    form.release = () => {
+      button.disabled = false;
+      button.textContent = label;
+    };
     button.disabled = true;
+    button.textContent = button.dataset.busy ?? label;
     showError(form, '');
     try {
       await save(form);
-      dialog.close();
+      if (isOpen()) dialog.close();
     } catch (err) {
-      showError(form, err.message);
+      if (isOpen()) showError(form, err.message);
+      else toast(err.message);
     } finally {
-      button.disabled = false;
+      if (form.onsubmit === submit) form.release();
     }
   };
+  form.onsubmit = submit;
   dialog.showModal();
 }
 

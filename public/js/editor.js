@@ -1,6 +1,8 @@
 import { chooseChannel } from './channels.js';
 import { clickList, keptOf } from './clicks.js';
+import { rtspServer } from './connect.js';
 import { getState, refresh } from './main.js';
+import { freePath, pathFrom } from './paths.js';
 import { channelOf } from './tv.js';
 import { $, call, h, openForm, toast } from './ui.js';
 
@@ -11,6 +13,8 @@ const TEXT = ['name', 'source', 'view', 'audio', 'cookieBanners', 'feedMatch', '
 const NUMBERS = ['rotateSeconds', 'width', 'height', 'fps', 'zoom', 'bitrate'];
 const CHECKS = ['keepAlive', 'reencode'];
 let chosenName = ''; // of the TV channel chosen last, which another choice may replace
+let edited; // the stream as it was when the editor opened
+let followsName; // whether the address changes with the name
 const NEW = {
   name: '', source: 'auto', view: 'video', audio: 'off', cookieBanners: 'decline', feedMatch: '', ip: '', reloadMinutes: 0,
   rotateSeconds: 30, width: 1280, height: 720, fps: 15, zoom: 100, bitrate: 0, keepAlive: true, reencode: false,
@@ -25,6 +29,7 @@ const IP_HELP = {
 
 /** Add a stream, or edit one that already has an id. */
 export function openEditor(stream = NEW) {
+  edited = stream;
   $('h2', dialog).textContent = stream.id ? `Edit ${stream.name}` : 'Add stream';
   for (const key of [...TEXT, ...NUMBERS]) elements[key].value = stream[key];
   for (const key of CHECKS) elements[key].checked = stream[key];
@@ -39,12 +44,17 @@ export function openEditor(stream = NEW) {
   $('#page-list').replaceChildren(...stream.pages.map(page => pageRow(page, stream)));
   showFeeds(stream.status?.feeds ?? []);
   $('#ip-help').textContent = IP_HELP[getState().networkMode];
+  const { host, port } = rtspServer(stream);
+  $('#path-start').textContent = `rtsp://${host}:${port}/`;
+  followName();
   $('#advanced').open = false;
   arrange();
   openForm(dialog, async () => {
     const body = { pages: readPages() };
     for (const key of [...TEXT, ...NUMBERS]) body[key] = elements[key].value;
     for (const key of CHECKS) body[key] = elements[key].checked;
+    // Only when it changed here. The server has the latest list of streams, so it makes the address from the name.
+    if (!stream.id || elements.path.value !== stream.path) body.path = followsName ? '' : elements.path.value;
     if (stream.id) await call('PUT', `streams/${stream.id}`, body);
     else await call('POST', 'streams', body);
     toast(stream.id ? 'Saved' : 'Stream added');
@@ -82,6 +92,22 @@ function pageRow(page, { width, height }) {
     input.addEventListener('input', () => saved.remove(), { once: true });
   }
   return row;
+}
+
+function pathFromName() {
+  const name = elements.name.value.trim();
+  return name && freePath(name, getState().streams.filter(({ id }) => id !== edited.id));
+}
+
+/** Until the user types an address, it comes from the name. The one from before comes back with the name from before. */
+function followName() {
+  followsName = true;
+  elements.path.value = edited.id && elements.name.value === edited.name ? edited.path : pathFromName();
+  showPathChange();
+}
+
+function showPathChange() {
+  $('#path-changed').hidden = !edited.id || elements.path.value === edited.path;
 }
 
 const readPages = () => [...$('#page-list').children].map(row => {
@@ -123,6 +149,22 @@ dialog.addEventListener('invalid', event => {
   const section = event.target.closest('details');
   if (section) section.open = true;
 }, { capture: true });
+elements.name.oninput = () => { if (followsName) followName(); };
+elements.path.oninput = () => {
+  followsName = false;
+  showPathChange();
+};
+elements.path.onchange = () => {
+  const typed = pathFrom(elements.path.value);
+  followsName = !typed;
+  elements.path.value = typed || pathFromName();
+  showPathChange();
+};
+$('#keep-path').onclick = () => {
+  followsName = false;
+  elements.path.value = edited.path;
+  showPathChange();
+};
 elements.size.onchange = () => {
   if (elements.size.value !== 'custom') [elements.width.value, elements.height.value] = elements.size.value.split('x');
   arrange();
@@ -141,5 +183,6 @@ $('#choose-channel').onclick = () => chooseChannel($('#page-list input').value, 
   $('#page-list').replaceChildren(pageRow({ ...NEW.pages[0], url }, NEW));
   if (!elements.name.value || elements.name.value === chosenName) elements.name.value = name;
   chosenName = name;
+  if (followsName) followName();
   arrange();
 });

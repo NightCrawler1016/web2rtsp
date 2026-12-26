@@ -127,7 +127,7 @@ export class Manager {
 
   add(input) { return this.#inTurn(() => this.#add(input)); }
   update(id, input) { return this.#inTurn(() => this.#update(id, input)); }
-  remove(id) { return this.#inTurn(() => this.#remove(id)); }
+  remove(ids) { return this.#inTurn(() => this.#remove(ids)); }
   reorder(ids) { return this.#inTurn(() => this.#reorder(ids)); }
   restore(backup) { return this.#inTurn(() => this.#restore(backup)); }
 
@@ -148,27 +148,37 @@ export class Manager {
     const cfg = cleanStream(input, stream.cfg);
     this.config.streams[this.config.streams.findIndex(s => s.id === id)] = cfg;
     saveConfig();
-    await this.#change(stream, cfg);
+    await this.#leave(stream, cfg);
+    await this.#enter(stream, cfg);
     await this.#advertise();
     return stream;
   }
 
-  async #change(stream, cfg) {
+  /** The first half of a change: free the RTSP path if the stream will not use it any more. */
+  async #leave(stream, cfg) {
+    const leaves = stream.cfg.enabled && (!cfg.enabled || cfg.path !== stream.cfg.path);
     // Nothing may be publishing while its RTSP path is removed or changes sound format.
-    if ((stream.cfg.enabled && !cfg.enabled) || cfg.audio !== stream.cfg.audio) await stream.stop();
-    await (cfg.enabled ? this.rtsp.setPath(cfg) : this.rtsp.removePath(cfg.path));
+    if (leaves || cfg.audio !== stream.cfg.audio) await stream.stop();
+    if (leaves) await this.rtsp.removePath(stream.cfg.path);
+  }
+
+  async #enter(stream, cfg) {
+    if (cfg.enabled) await this.rtsp.setPath(cfg);
     await stream.update(cfg);
   }
 
-  async #remove(id) {
-    const stream = this.streams.get(id);
-    if (!stream) return;
-    this.config.streams = this.config.streams.filter(s => s.id !== id);
+  async #remove(ids) {
+    if (!Array.isArray(ids)) throw new BadRequest('Choose the streams to delete');
+    const streams = [...this.streams.values()].filter(({ cfg }) => ids.includes(cfg.id));
+    this.config.streams = this.config.streams.filter(({ id }) => !ids.includes(id));
     saveConfig();
-    this.streams.delete(id);
-    await this.onvif.remove(id);
-    await stream.remove();
-    await this.rtsp.removePath(stream.cfg.path);
+    for (const { cfg } of streams) this.streams.delete(cfg.id);
+    await Promise.all(streams.map(async stream => {
+      const { id, path } = stream.cfg;
+      await this.onvif.remove(id);
+      await stream.remove();
+      await this.rtsp.removePath(path);
+    }));
     await this.#advertise();
   }
 
@@ -182,17 +192,16 @@ export class Manager {
 
   /** Make all streams and the camera login as they are in a checked backup. Streams that stay the same play on. */
   async #restore({ settings, streams }) {
-    const isKept = old => streams.some(cfg => cfg.id === old.id && cfg.path === old.path && cfg.onvifPort === old.onvifPort);
-    for (const { cfg } of [...this.streams.values()]) if (!isKept(cfg)) await this.#remove(cfg.id);
+    const isKept = old => streams.some(cfg => cfg.id === old.id && cfg.onvifPort === old.onvifPort);
+    await this.#remove(this.config.streams.filter(old => !isKept(old)).map(({ id }) => id));
     const added = streams.filter(cfg => !this.streams.has(cfg.id));
     for (const cfg of added) this.#create(cfg);
     this.config.streams = streams;
     Object.assign(this.config.settings, settings);
     saveConfig();
-    for (const cfg of streams) {
-      if (!added.includes(cfg)) await this.#change(this.streams.get(cfg.id), cfg);
-      else if (cfg.enabled) await this.rtsp.setPath(cfg);
-    }
+    // All of them first, so two streams can swap their paths.
+    for (const cfg of streams) await this.#leave(this.streams.get(cfg.id), cfg);
+    for (const cfg of streams) await this.#enter(this.streams.get(cfg.id), cfg);
     await this.#advertise();
     this.#launch();
     // Last, because this is the only step that can fail.

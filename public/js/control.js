@@ -63,6 +63,7 @@ function close() {
   rfb.disconnect();
   screen.replaceChildren();
   root.hidden = true;
+  keepClicks.close();
   $('#dashboard').inert = false;
   refresh();
 }
@@ -181,10 +182,7 @@ async function done() {
     close();
   });
 }
-$('[data-leave]', keepClicks).onclick = () => {
-  keepClicks.close();
-  close();
-};
+$('[data-leave]', keepClicks).onclick = close;
 
 const ACTIONS = {
   done,

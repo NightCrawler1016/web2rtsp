@@ -9,7 +9,8 @@ export function logger(scope, label = scope) {
   if (!history.has(scope)) history.set(scope, []);
   const lines = history.get(scope);
   const write = level => text => {
-    const message = hideAddresses(text);
+    // Pages choose the names of their buttons, and a terminal obeys control characters.
+    const message = hideAddresses(text).replace(/(?!\n)\p{Cc}/gu, '');
     const last = lines.at(-1);
     if (last?.message === message && last.level === level) {
       last.count += 1;

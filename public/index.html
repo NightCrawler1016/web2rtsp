@@ -80,6 +80,11 @@
         <span class="unit"><input name="rotateSeconds" type="number" min="5" max="3600"> seconds</span>
       </label>
       <label class="full">Name <input name="name" type="text" maxlength="80" placeholder="Taken from the address if left empty"></label>
+      <div class="full" id="path-field">
+        <label>Address for recorders
+          <span class="unit"><span id="path-start"></span><input name="path" type="text" maxlength="40" spellcheck="false" autocomplete="off" placeholder="taken-from-the-name"></span></label>
+        <p id="path-changed" class="note">Recorders that use this camera need the new address. The old one stops working. <button type="button" id="keep-path" class="link">Keep the old one</button></p>
+      </div>
 
       <label class="full" id="source-field">Video source
         <select name="source">
@@ -156,7 +161,7 @@
       </details>
     </div>
     <p class="error" role="alert"></p>
-    <menu><button type="button" data-close>Cancel</button><button class="primary" value="save">Save</button></menu>
+    <menu><button type="button" data-close>Cancel</button><button class="primary" value="save" data-busy="Saving…">Save</button></menu>
   </form>
 </dialog>
 
@@ -239,7 +244,21 @@
   <form method="dialog">
     <h2></h2>
     <p>This also deletes its saved sign-in. Recorders using it will lose the camera.</p>
-    <menu><button type="button" data-close>Cancel</button><button class="danger" value="delete">Delete stream</button></menu>
+    <p class="error" role="alert"></p>
+    <menu><button type="button" data-close>Cancel</button><button class="danger" value="delete" data-busy="Deleting…">Delete stream</button></menu>
+  </form>
+</dialog>
+
+<dialog id="delete-several">
+  <form method="dialog">
+    <h2>Delete several streams</h2>
+    <p>This also deletes their saved sign-ins. Recorders using them will lose the cameras.</p>
+    <fieldset>
+      <label class="check"><input id="delete-all" type="checkbox"> <strong>All streams</strong></label>
+      <div class="choices"></div>
+    </fieldset>
+    <p class="error" role="alert"></p>
+    <menu><button type="button" data-close>Cancel</button><button class="danger" value="delete" data-busy="Deleting…"></button></menu>
   </form>
 </dialog>
 
@@ -326,6 +345,7 @@
       <button role="menuitem" data-do="cookies">Import sign-in cookies</button>
       <button role="menuitem" data-do="log">Activity log</button>
       <button role="menuitem" data-do="delete" class="danger">Delete</button>
+      <button role="menuitem" data-do="delete-several" class="danger">Delete several</button>
     </div>
   </article>
 </template>

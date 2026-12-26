@@ -1,5 +1,6 @@
 import { openConnect } from './connect.js';
 import { openControl } from './control.js';
+import { deleteSeveral, deleteStream } from './deleting.js';
 import { openEditor } from './editor.js';
 import { getState, getStream, refresh } from './main.js';
 import { channelOf } from './tv.js';
@@ -176,27 +177,22 @@ const ACTIONS = {
   log: openLog,
   cookies: stream => {
     const dialog = $('#cookies');
+    // Also now, because a browser can fill in what was here before the page was loaded again.
     $('form', dialog).reset();
+    dialog.onclose = () => $('form', dialog).reset();
     openForm(dialog, async form => {
       const { count } = await call('POST', `streams/${stream.id}/cookies`, { text: form.text.value });
-      form.reset();
       toast(`${count} ${count === 1 ? 'cookie' : 'cookies'} imported`);
       refresh();
     });
   },
-  delete: stream => {
-    const dialog = $('#confirm-delete');
-    $('h2', dialog).textContent = `Delete "${stream.name}"?`;
-    openForm(dialog, async () => {
-      await call('DELETE', `streams/${stream.id}`);
-      refresh();
-    });
-  },
+  delete: deleteStream,
+  'delete-several': deleteSeveral,
 };
 
 /** Ask about saved clicks first, because a copy is often for another camera on the same site. */
 function duplicate(stream) {
-  const copy = { ...stream, id: undefined, name: `${stream.name} copy`, ip: '' };
+  const copy = { ...stream, id: undefined, name: `${stream.name} copy`, ip: '', network: null };
   const clicks = stream.pages.reduce((sum, page) => sum + page.clicks.length, 0);
   if (!clicks) return openEditor(copy);
   const dialog = $('#copy-clicks');

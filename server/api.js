@@ -93,6 +93,11 @@ export function createApi(app, server, { manager, backups, auth }) {
     res.json({ ok: true });
   });
 
+  app.post('/api/delete', async (req, res) => {
+    await manager.remove(req.body.ids);
+    res.json({ ok: true });
+  });
+
   app.get('/api/clicks/:name', (req, res) => {
     if (!/^[0-9a-f]{16}$/.test(req.params.name)) return res.status(404).json({ error: 'Not found' });
     res.sendFile(pictureFile(req.params.name));
@@ -105,7 +110,7 @@ export function createApi(app, server, { manager, backups, auth }) {
   });
   app.put('/api/streams/:id', async (req, res) => res.json((await manager.update(req.params.id, req.body)).view()));
   app.delete('/api/streams/:id', async (req, res) => {
-    await manager.remove(req.params.id);
+    await manager.remove([req.params.id]);
     res.json({ ok: true });
   });
   app.post('/api/streams/:id/start', async (req, res) => {

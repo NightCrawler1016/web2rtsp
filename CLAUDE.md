@@ -10,8 +10,8 @@ Turns web pages into RTSP and ONVIF cameras. Node 26 ES modules, no build step, 
 - `server/feeds.js` recognises and checks feeds, `relay.js` lets one play on while its address is renewed, `pipeline.js` builds and watches ffmpeg, `encoder.js` picks GPU or CPU
 - `server/tuner.js` lists and checks the TV channels of an HDHomeRun. `public/js/tv.js` recognises their addresses, for the page and the server
 - `server/mediamtx.js` runs the RTSP server, `onvif.js` and `discovery.js` are the ONVIF side, `network.js` gives streams their own addresses
-- `server/backups.js` saves and restores the settings, `pictures.js` keeps the pictures of clicks
-- `docker/entrypoint.sh` starts it all. `$container` is `lxc` on Proxmox, where it does what Docker does by its settings
+- `server/backups.js` saves and restores the settings, `pictures.js` keeps the pictures of clicks, `folders.js` deletes the browser profiles
+- `docker/entrypoint.sh` starts it all. `$container` is `lxc` on Proxmox, where it does what Docker does by its settings, and `server/console.js` runs the app
 - `public/` is plain HTML, CSS and JS modules
 
 ## Working here
@@ -25,7 +25,8 @@ Turns web pages into RTSP and ONVIF cameras. Node 26 ES modules, no build step, 
 
 ## Things that look odd but are needed
 
-- A stream's `id`, `path` and `onvifPort` never change after creation. Recorders have them saved.
+- A stream's `id` and `onvifPort` never change after creation, and its `path` only when the user changes it in the editor or restores a backup. Recorders have them saved.
+- Nothing waits for the files of a deleted stream. A browser profile has thousands, which takes minutes on the slow disk of a real server.
 - `sliced-threads=0`, no B-frames, one keyframe a second, AAC at 16 kHz mono: UniFi Protect shows green, silent or missing video otherwise.
 - Unknown ONVIF requests get an empty answer and not an error, because Synology 9.3 drops the camera on an error. `GET /` works without a login because Blue Iris asks for it.
 - Children start through `setpriv` so that only `network.js` ever holds NET_ADMIN.

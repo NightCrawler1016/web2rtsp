@@ -3,15 +3,20 @@
 # as PUID:PGID.
 set -e
 
-echo "Starting web2rtsp $APP_VERSION"
-
 PUID=${PUID:-99}
 PGID=${PGID:-100}
+
+# Proxmox keeps no log, so there server/console.js shows these lines again.
+start_log=/dev/null
+say() {
+  echo "$1" | tee -a "$start_log"
+}
 
 # What Docker does for a container by its settings, and Proxmox does not. LXC sets this variable.
 if [ "${container:-}" = lxc ]; then
   # A stop leaves the files of the browsers behind.
   rm -rf /tmp/* /tmp/.X*
+  start_log=/tmp/start.log
   # Each address answers with its own MAC, and ONVIF may use port 80 of it.
   (
     cd /proc/sys/net/ipv4
@@ -19,7 +24,7 @@ if [ "${container:-}" = lxc ]; then
     echo 2 > conf/all/arp_announce
     echo 2 > conf/all/rp_filter
     echo 80 > ip_unprivileged_port_start
-  ) || echo "Could not change the network settings. Streams may not work with their own address."
+  ) || say "Could not change the network settings. Streams may not work with their own address."
   # Proxmox asks for an address by DHCP only when the container is already running, and tries for a minute.
   tries=65
   until ip -4 -o addr show scope global | grep -q . || [ $tries = 0 ]; do
@@ -28,6 +33,7 @@ if [ "${container:-}" = lxc ]; then
   done
 fi
 
+say "Starting web2rtsp $APP_VERSION"
 mkdir -p /config /tmp/web2rtsp /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix
 rm -f /tmp/.X11-unix/X* /tmp/.X*-lock
@@ -42,14 +48,14 @@ find /config \
     echo "Changing the owner of the browser profiles. This can take minutes on a slow disk."
     chown -h 0:0 "$@" && chown -hR "$0" "$@"' "$PUID:$PGID" {} + \
   -o \( ! -user "$PUID" -o ! -group "$PGID" \) -exec chown -h "$PUID:$PGID" {} + \
-  || echo "Could not change the owner of some files in /config. Check the folder's permissions if saving fails."
+  || say "Could not change the owner of some files in /config. Check the folder's permissions if saving fails."
 chown "$PUID:$PGID" /tmp/web2rtsp
 
 # The optional backup folder. Docker makes a missing one for root only. It can be on
 # another computer that does not answer, so nothing waits for this.
 {
   if [ -d /backup ] && ! setpriv --reuid "$PUID" --regid "$PGID" --clear-groups test -w /backup; then
-    chown "$PUID:$PGID" /backup || echo "Could not change the owner of /backup. Give user $PUID permission to write there."
+    chown "$PUID:$PGID" /backup || say "Could not change the owner of /backup. Give user $PUID permission to write there."
   fi
 } &
 
@@ -66,19 +72,8 @@ if setpriv --inh-caps=+net_admin --ambient-caps=+net_admin true 2>/dev/null; the
 fi
 
 set -- node server/index.js
-# Docker starts a container again when the app fails. Proxmox leaves it off, so the app is started again here.
-# What it had started is still running then, and holds the ports.
-# shellcheck disable=SC2016
-[ "${container:-}" != lxc ] || set -- sh -c '
-  trap "kill \$app; wait \$app; exit \$?" TERM
-  while true; do
-    "$@" & app=$!
-    wait $app
-    echo "web2rtsp ended unexpectedly. Starting it again."
-    kill -9 -1
-    rm -f /tmp/.X11-unix/X* /tmp/.X*-lock
-    sleep 5
-  done' sh "$@"
+# Docker starts a container again when the app fails, and keeps its log. Proxmox does neither.
+[ "${container:-}" != lxc ] || set -- node server/console.js "$@"
 
 export HOME=/tmp/web2rtsp
 # tini runs as the same user as the app. A root tini could not pass the stop

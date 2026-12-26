@@ -424,6 +424,65 @@ const scenarios = {
     // A stream that still runs makes its folder again.
     const { code } = await docker(['exec', APP, 'test', '-e', `/config/streams/${id}`]);
     t.check('and stays away when it is deleted during a restart', code === 1);
+
+    // As on a busy server.
+    for (const [when, wait] of [['has begun to', 3000], ['is about to', 0]]) {
+      const slow = await api('POST', '/api/streams', { ...SMALL, name: 'slow', enabled: false, pages: stream.pages }).then(res => res.json());
+      const script = 'server/chromium.sh';
+      await mustDocker(['exec', APP, 'sed', '-i', `2i case "$*" in *${slow.id}*) exec sleep 120 ;; esac`, script]);
+      await api('POST', `/api/streams/${slow.id}/start`, {});
+      await sleep(wait);
+      const began = Date.now();
+      await api('DELETE', `/api/streams/${slow.id}`);
+      const seconds = (Date.now() - began) / 1000;
+      await mustDocker(['exec', APP, 'sed', '-i', '2d', script]);
+      t.check(`a slow browser that ${when} start holds nothing up`, seconds < 10, `${seconds.toFixed(1)} s`);
+    }
+  },
+
+  async delete(t) {
+    const stream = await t.open(['/color/red'], { ...SMALL, source: 'browser' });
+    const add = name => api('POST', '/api/streams', { name, enabled: false, pages: stream.pages }).then(res => res.json());
+    const others = [await add('delete too'), await add('delete alone')];
+    const kept = await add('delete not');
+    const filesLeft = async () => (await docker(['exec', APP, 'ls', '/config/streams'])).out.toString().includes('.deleted-');
+    // A disk that takes as long as it wants.
+    await mustDocker(['exec', APP, 'sh', '-c', `printf '#!/bin/sh\\nuntil [ -e /tmp/go-on ]; do sleep 1; done\\nexec /usr/bin/rm "$@"' > /usr/local/bin/rm && chmod +x /usr/local/bin/rm`]);
+    try {
+      await press(others[1], 'Delete', 'Delete stream');
+      await press(stream, 'Delete several', 'delete too=ticked', 'Delete 2 streams');
+      const left = (await appState()).streams.map(({ id }) => id);
+      t.check('several can be deleted at once', ![stream, ...others].some(({ id }) => left.includes(id)) && left.includes(kept.id), `${left.length} left`);
+      t.check('without waiting for a slow disk', await filesLeft());
+      const gone = await probe(rtspUrl(stream));
+      t.check('and recorders lose the camera', gone.code !== 0, gone.err.split(': ').at(-1));
+    } finally {
+      await docker(['exec', APP, 'touch', '/tmp/go-on']);
+    }
+    t.check('the files are gone in the end', await waitFor(async () => !await filesLeft(), 30));
+    await mustDocker(['exec', APP, 'sh', '-c', '/usr/bin/rm /usr/local/bin/rm && mkdir -p /config/streams/0123abcd.deleted-1/profile']);
+    return async () => t.check('also when a restart came in between', await waitFor(async () => !await filesLeft(), 30));
+  },
+
+  async rename(t) {
+    const stream = await t.open(['/color/blue'], { ...SMALL, source: 'browser' });
+    const find = async () => (await appState()).streams.find(({ id }) => id === stream.id);
+    await press(stream, 'Edit', 'Name=Boat ramp', 'Save');
+    const moved = await find();
+    const after = await lookFor(moved, frame => shows(frame, 'blue'));
+    t.check('the address follows the name', moved.path === 'boat-ramp' && after.passed, `${moved.path}, ${after.seen}`);
+    const old = await probe(rtspUrl(stream));
+    t.check('and the old one is gone', old.code !== 0, old.err.split(': ').at(-1));
+    await press(moved, 'Edit', 'Name=Slipway', 'Keep the old one', 'Save');
+    const kept = await find();
+    t.check('unless the user keeps it', kept.name === 'Slipway' && kept.path === 'boat-ramp', `${kept.name}: ${kept.path}`);
+    await press(kept, 'Edit', 'Address for recorders=Jetty 7', 'Save');
+    const chosen = await find();
+    t.check('or types another one', chosen.name === 'Slipway' && chosen.path === 'jetty-7', chosen.path);
+    await press(chosen, 'Duplicate', 'Name=Lagoon', 'Save');
+    const copy = (await appState()).streams.find(({ name }) => name === 'Lagoon');
+    t.check('and a copy gets the address of its new name', copy?.path === 'lagoon', copy?.path);
+    await api('POST', '/api/delete', { ids: [copy.id] });
   },
 
   async duplicate(t) {
@@ -679,6 +738,16 @@ const scenarios = {
     t.check('can be undone', await now() === changed);
     await api('POST', '/api/restore', { backup: download });
     t.check('also comes back from a file', await now() === before);
+
+    const pair = [];
+    for (const color of ['red', 'blue']) pair.push(await api('POST', '/api/streams', { ...SMALL, name: color, source: 'browser', pages: [{ url: `${PAGES}/color/${color}` }] }).then(res => res.json()));
+    const swapped = await api('GET', '/api/backup').then(res => res.json());
+    const [red, blue] = pair.map(({ id }) => swapped.streams.find(stream => stream.id === id));
+    [red.path, blue.path] = [blue.path, red.path];
+    await api('POST', '/api/restore', { backup: swapped });
+    const looks = await Promise.all([lookFor({ path: 'blue' }, frame => shows(frame, 'red')), lookFor({ path: 'red' }, frame => shows(frame, 'blue'))]);
+    t.check('two streams can swap their addresses', looks.every(({ passed }) => passed), looks.map(({ seen }) => seen).join(' / '));
+    await api('POST', '/api/restore', { backup: download });
 
     const damaged = { ...download, streams: [...download.streams, { ...download.streams[0], id: '../../x' }] };
     const answer = await api('POST', '/api/restore', { backup: damaged }).then(() => 'it was taken', err => err.message);

@@ -83,6 +83,10 @@ Direct feeds cost almost nothing, so a small computer can pass on many. Captured
 
 <img src="docs/screenshots/connect.png" alt="The steps to add a stream to Blue Iris, with the address to copy" width="700">
 
+**Rename a stream** with **⋯ → Edit**. The end of its RTSP address follows the name, and you can also type your own. Recorders then need the new address, so press **Keep the old one** if they should go on as before.
+
+**Delete streams** with **⋯ → Delete**, or tick any number of them with **⋯ → Delete several**.
+
 **Rearrange the cards** by dragging them. On a phone, hold a card for a moment first.
 
 **Pictures on the cards** are new every minute. In **Settings** you can choose another time, only when a stream starts, reloads or is changed, or no pictures at all. Each new picture costs the server some work, so with many streams a longer time helps.
@@ -144,7 +148,7 @@ Some sites refuse sign-ins from an automated browser. In that case sign in on yo
 
 ## Backups
 
-Every change to your streams or the camera login is backed up within ten minutes, and the newest 30 backups are kept. In **Settings → Backups** you can go back to any of them, back up at once, download a backup as a file, and restore from a file. Restoring backs up what you have now first, so you can undo it. Recorders keep working, because every stream gets its old address and port back.
+Every change to your streams or the camera login is backed up within ten minutes, and the newest 30 backups are kept. In **Settings → Backups** you can go back to any of them, back up at once, download a backup as a file, and restore from a file. Restoring backs up what you have now first, so you can undo it. Every stream gets the address and port back that it had then, so recorders keep working unless you changed an address since.
 
 **Where they go:** to the **Backups** folder of the Unraid template, or `BACKUP_DIR` with Docker Compose. That can be a share of another computer, for example one connected with Unassigned Devices under `/mnt/remotes`. Without such a folder they go to `backups` inside App Data, which does not help when that disk fails. If you installed web2rtsp before version 1.2, Unraid does not show the new field. Add it yourself: edit the container, choose **Add another Path, Port, Variable, Label or Device**, type **Path**, container path `/backup`, your folder as host path, and access mode **Read/Write - Slave**. Give every installation of web2rtsp its own folder. If the folder cannot be used, the web page says so.
 

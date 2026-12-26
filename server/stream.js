@@ -3,9 +3,9 @@ import path from 'node:path';
 import { channelOf } from '../public/js/tv.js';
 import { BrowserSession } from './browser.js';
 import { sameStart } from './clicks.js';
-import { DATA_DIR } from './config.js';
 import { CPU } from './encoder.js';
 import { expiryOf, inspectFeed } from './feeds.js';
+import { deleteFolder, folderOf } from './folders.js';
 import { dropLog, logger } from './log.js';
 import { canCopy, captureArgs, feedArgs, runFfmpeg } from './pipeline.js';
 import { capture, sleep, withTimeout } from './process.js';
@@ -45,6 +45,7 @@ export class Stream {
   #run = null;
   #session = null;
   #changing = null;
+  #openings = new AbortController();
   #rethink = false;
   #feeds = new Map(); // stays after the browser has closed, for the choices in the editor
   #feedFailures = 0;
@@ -58,7 +59,7 @@ export class Stream {
     this.rtsp = rtsp;
     this.encoder = encoder;
     this.log = logger(cfg.id, cfg.path);
-    this.dir = path.join(DATA_DIR, 'streams', cfg.id);
+    this.dir = folderOf(cfg.id);
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
   }
 
@@ -98,7 +99,10 @@ export class Stream {
   async stop() {
     const run = this.#run;
     run?.abort.abort();
+    this.#endOpenings();
     await run?.done;
+    // Meanwhile someone may have opened the live browser.
+    this.#endOpenings();
     await this.#changing;
     // Someone may still have the live browser open. It has the old settings, so it closes too.
     if (this.#session) await this.#closeSession(this.#session);
@@ -117,6 +121,7 @@ export class Stream {
     const old = this.cfg;
     const couldUseFeed = this.#wantsFeed();
     this.cfg = cfg;
+    if (cfg.path !== old.path) this.log = logger(cfg.id, cfg.path);
     const changed = Object.keys(cfg).filter(key => JSON.stringify(cfg[key]) !== JSON.stringify(old[key]));
     const moved = cfg.pages.some((page, i) => !sameStart(page, old.pages[i]));
     // The live browser can already be at the new address, because the user went there.
@@ -144,8 +149,7 @@ export class Stream {
     // Or a restart that is still waiting for the old run to end would start it again.
     this.cfg = { ...this.cfg, enabled: false };
     await this.stop();
-    // Thousands of files, and on a slow disk everything else here would wait for them.
-    await capture('rm', ['-rf', this.dir], { timeoutMs: 600_000 });
+    await deleteFolder(this.cfg.id).catch(err => this.log.warn(`Could not delete the browser profile: ${err.message}`));
     dropLog(this.cfg.id);
   }
 
@@ -317,7 +321,7 @@ export class Stream {
       await sleep(Math.max(current.expiresAt - early - Date.now(), RENEW_PAUSE_MS), signal);
       if (signal.aborted) return;
       early = RENEW_EARLY_MS; // for another try, if the page has no new address yet
-      const next = await this.#findAgain(feed, signal).catch(err => this.log.warn(err.message));
+      const next = await this.#findAgain(feed, signal).catch(err => { if (!signal.aborted) this.log.warn(err.message); });
       // Another size or sound would confuse recorders in the middle of the video.
       const same = next && ['codec', 'width', 'height', 'videoIndex', 'audioIndex', 'hasAudio'].every(key => next[key] === feed[key]);
       if (!same || next.expiresAt <= current.expiresAt) continue;
@@ -404,13 +408,20 @@ export class Stream {
 
   // ---- Browser, shared with the control page ------------------------------
 
+  /** On a busy server a browser can take minutes to start, and other changes wait for a stop. */
+  #endOpenings() {
+    this.#openings.abort(new Error('The stream was stopped before its browser was open'));
+    this.#openings = new AbortController();
+  }
+
   async acquire() {
+    const { signal } = this.#openings;
     while (this.#changing) await this.#changing;
     if (!this.session) {
       const old = this.#session;
       await this.#change(async () => {
         await old?.close();
-        this.#session = await BrowserSession.open(this.cfg, this.dir, this.log);
+        this.#session = await BrowserSession.open(this.cfg, this.dir, this.log, signal);
         this.#feeds = this.#session.feeds;
       });
     }

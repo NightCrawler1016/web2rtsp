@@ -22,6 +22,12 @@ try {
     if (label) {
       const field = await page.waitForFunction(label => [...document.querySelectorAll('dialog label')]
         .find(el => el.textContent.startsWith(label) && el.checkVisibility())?.control, {}, label);
+      // On a box, Enter must not press the button of the dialog.
+      if (await field.evaluate(el => el.type === 'checkbox')) {
+        await field.press('Enter');
+        await field.press('Space');
+        continue;
+      }
       await field.evaluate((el, value) => {
         el.value = [...el.options ?? []].find(option => option.text.startsWith(value))?.value ?? value;
         el.dispatchEvent(new Event('input', { bubbles: true }));
