@@ -115,6 +115,18 @@ Direct feeds cost almost nothing, so a small computer can pass on many. Captured
 
 **Several pages in one stream:** choose **Add another page to rotate through** when editing. Useful for dashboards, and to save Synology licenses.
 
+### YouTube and other videos
+
+Paste the address of a live stream or of a normal video, as your browser shows it or as **Share** gives it. The video fills the picture by itself.
+
+- **When a video ends:** choose it when editing. **Play it again** is the choice for YouTube, unless you change it. **Stop and keep the last picture** plays it once. **Leave it to the site** is for playlists, for sites that go on to the next clip by themselves, and for sites other than YouTube that show an advert first. That would be repeated instead of the video.
+- **Pause, start over, back and forward:** click the picture on the card. The buttons are there for every captured video that has an end, and recorders see what you do. A paused video plays again when the page is loaded again, for example by **Reload the page**. Live video has no such buttons.
+- **To begin later** in a YouTube video, tick **Start at** under **Share** there, and use the address it gives you.
+- **For a playlist,** open its first video and use the address it has then.
+- **Adverts** are shown and recorded like the video.
+- **Live video can stay black for the first minute** of a new stream. YouTube often does not start it on a first visit, and the page is then loaded again.
+- **If a video stops after about a minute** with "Something went wrong", look at the **Activity log** of the stream. YouTube then does not want to play it to this browser or connection. Signing in through the live browser may help.
+
 ### TV channels from an HDHomeRun
 
 Choose **Add stream → Choose a TV channel from an HDHomeRun**, enter the address of the HDHomeRun, and pick a channel. The address is a number such as `192.168.1.50`, which your router shows. Reserve it there, so that it never changes. A name such as `hdhomerun.local` usually does not work inside Docker.
@@ -122,6 +134,7 @@ Choose **Add stream → Choose a TV channel from an HDHomeRun**, enter the addre
 <img src="docs/screenshots/tv-channels.png" alt="The list of channels of an HDHomeRun to choose from" width="700">
 
 - **Tuners:** every channel takes one tuner for as long as its stream is on, whether anyone watches or not. An HDHomeRun with two tuners has only one left for Plex and others. Turn the stream off when you do not need it. If no tuner is free, the card says so, and the stream starts when one is.
+- **Fallback channel:** under **⋯ → Edit** you can choose a second channel. It is shown when the first one cannot be tuned in or keeps stopping within a minute. The first one is tried again every 10 minutes, and the stream goes back to it by itself. If the fallback has the last free tuner, that is only possible once an hour, with a break of about 20 seconds.
 - **CPU:** TV is sent in a format that recorders do not take, so it is always re-encoded. That costs more than a direct feed: about one core of a recent processor for an HD channel at 1280×720 and 30 frames per second, and more on an older one. 15 frames per second save about a third, and a [GPU](#gpu) takes over about half.
 - **ATSC 3.0:** the sound of these channels cannot be converted, so they are silent, HDR pictures look dull, and copy-protected channels do not work at all. Most stations also send a normal channel, which has none of these problems.
 
@@ -137,6 +150,8 @@ Choose **Add stream → Choose a TV channel from an HDHomeRun**, enter the addre
 | The address of an HLS feed is only valid for some minutes | The page is opened shortly before that for a new address, and the video plays on without a gap. If the site is late, the picture stands still for up to 30 seconds, and then the page is captured until there is one. After three times in a row, it is captured for a day |
 | The feed's address stops working without notice | A new one is fetched from the page. If that happens within an hour, the page is captured for a day instead, because the site's own player renews its address without a gap |
 | The feed drops twice in a row within a minute | The page is captured instead, and the feed gets another chance after an hour |
+| The feeds of many cameras fail together | Only as many of them are captured as the server can take, at least one. The others keep trying to get their feed back |
+| A TV channel cannot be shown | Its [fallback channel](#tv-channels-from-an-hdhomerun) is shown, if you chose one |
 | A page of a rotation stops working | It is skipped and retried while the other pages go on |
 | The site, browser or HDHomeRun goes down | The stream is retried, and recorders stay connected meanwhile |
 
@@ -179,7 +194,7 @@ On Proxmox, [pass the device through](docs/proxmox.md#gpu). The top of the page 
 ## Good to know
 
 - **Copy-protected video** such as Netflix cannot be shown.
-- **YouTube and similar** hide their feed, so they are captured.
+- **YouTube and similar** hide their feed, so they are [captured](#youtube-and-other-videos).
 - **CPU and memory:** a direct feed uses about 1% of a CPU core. A captured 720p page at 15 frames per second uses roughly half a core of a recent processor without a GPU, more on an older one, and about 200 MB of memory. To use less:
   - Check the card. If it says "Captured page", set **Video source** back to automatic, unless you had a reason to change it.
   - Lower the frame rate to 10 and the size to 854×480. Many traffic cameras are not sharper than that anyway.

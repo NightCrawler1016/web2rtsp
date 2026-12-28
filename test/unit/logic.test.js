@@ -22,6 +22,7 @@ const { CPU } = await import('../../server/encoder.js');
 const { relayFeed } = await import('../../server/relay.js');
 const { listChannels } = await import('../../server/tuner.js');
 const { channelOf } = await import('../../public/js/tv.js');
+const { defaultEnding, isYouTube } = await import('../../public/js/youtube.js');
 
 const config = loadConfig();
 const page = url => ({ pages: [{ url }] });
@@ -235,6 +236,35 @@ test('TV channels are told from web pages', () => {
   const { pages: [{ url }], name, path: route } = cleanStream(page('192.168.1.50:5004/auto/v5.1'));
   assert.deepEqual([url, name, route], ['http://192.168.1.50:5004/auto/v5.1', 'TV 5.1', 'tv-5-1']);
   assert.throws(() => cleanStream({ pages: [{ url }, { url: 'https://a.example' }] }), /stream of its own/);
+});
+
+test('only a TV channel can have a fallback, and only another one', () => {
+  const [first, second] = ['http://192.168.1.50:5004/auto/v5.1', 'http://192.168.1.50:5004/auto/v7.1'];
+  const stream = cleanStream({ ...page(first), fallback: '192.168.1.50:5004/auto/v7.1' });
+  assert.equal(stream.fallback, second);
+  assert.equal(cleanStream({ name: 'News' }, stream).fallback, second, 'stays when something else is edited');
+  assert.equal(cleanStream(page('https://a.example'), stream).fallback, '', 'means nothing for a web page');
+  assert.equal(cleanStream(page(first)).fallback, '');
+  assert.throws(() => cleanStream({ ...page(first), fallback: 'https://a.example' }), /must be a TV channel/);
+  assert.throws(() => cleanStream({ ...page(first), fallback: first }), /another channel/);
+});
+
+test('a video of YouTube plays again at its end, unless the user wants something else', () => {
+  for (const address of ['https://www.youtube.com/watch?v=abc', 'youtu.be/abc?t=90', 'https://m.youtube.com/live/abc']) {
+    assert.ok(isYouTube(address), address);
+    assert.equal(defaultEnding([address]), 'loop');
+  }
+  for (const address of ['https://example.com/youtube.com/', 'https://notyoutube.com/watch', '']) assert.ok(!isYouTube(address), address);
+  assert.equal(defaultEnding(['https://www.youtube.com/watch?v=abc&list=xyz']), 'site');
+  const film = cleanStream(page('https://www.youtube.com/watch?v=abc'));
+  assert.equal(film.ending, 'loop');
+  assert.equal(cleanStream({ ending: 'stop' }, film).ending, 'stop');
+  assert.equal(cleanStream(page('https://example.com/film')).ending, 'site');
+  assert.throws(() => cleanStream({ ending: 'explode' }, film), BadRequest);
+  // Until the user chooses, it follows the address.
+  const other = page('https://example.com/film');
+  assert.equal(cleanStream(other, film).ending, 'site');
+  assert.equal(cleanStream(other, { ...film, ending: 'stop' }).ending, 'stop');
 });
 
 test('TV is always encoded, with whole pictures in their real shape and colours', () => {

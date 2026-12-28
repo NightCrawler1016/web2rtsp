@@ -4,6 +4,7 @@ import { isIPv4 } from 'node:net';
 import path from 'node:path';
 import { freePath, pathFrom, RESERVED } from '../public/js/paths.js';
 import { channelOf } from '../public/js/tv.js';
+import { defaultEnding } from '../public/js/youtube.js';
 
 export const DATA_DIR = process.env.DATA_DIR || '/config';
 const FILE = path.join(DATA_DIR, 'config.json');
@@ -32,6 +33,7 @@ const DEFAULT_STREAM = {
   fps: 15,
   bitrate: 0,
   audio: 'off',
+  fallback: '',
   cookieBanners: 'decline',
   keepAlive: true,
   reloadMinutes: 0,
@@ -57,8 +59,13 @@ export function loadConfig() {
   }
   // Not in settings from before version 1.3.
   config.settings.previews ??= '60';
-  // Streams saved by the first version have no clicks.
-  for (const stream of config.streams) stream.pages = stream.pages.map(page => ({ clicks: [], video: false, ...page }));
+  for (const stream of config.streams) {
+    // Streams saved by the first version have no clicks.
+    stream.pages = stream.pages.map(page => ({ clicks: [], video: false, ...page }));
+    // Not in streams from before version 1.7.
+    stream.fallback ??= '';
+    stream.ending ??= usualEnding(stream.pages);
+  }
   return config;
 }
 
@@ -85,11 +92,11 @@ const choice = (value, options, label) => {
   return value;
 };
 
-export function cleanUrl(value) {
-  const raw = text(value, 4000, 'Page address');
+export function cleanUrl(value, label = 'Page address') {
+  const raw = text(value, 4000, label);
   const url = URL.parse(/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^[^/]+:\d+/.test(raw) ? raw : `https://${raw}`);
   if (!raw || !url || !['http:', 'https:'].includes(url.protocol)) {
-    throw new BadRequest('Page address must be a web address such as https://example.com/camera');
+    throw new BadRequest(`${label} must be a web address such as https://example.com/camera`);
   }
   // Entered without http://, and tuners know nothing else.
   if (channelOf(url.href)) url.protocol = 'http:';
@@ -126,6 +133,8 @@ function cleanClicks(clicks) {
   }));
 }
 
+const usualEnding = pages => defaultEnding(pages.map(({ url }) => url));
+
 function cleanPages(pages) {
   if (!Array.isArray(pages) || !pages.length) throw new BadRequest('Add at least one page address');
   if (pages.length > 20) throw new BadRequest('A stream can rotate through at most 20 pages');
@@ -135,6 +144,15 @@ function cleanPages(pages) {
     if (pages.length > 1 && channelOf(url)) throw new BadRequest('A TV channel cannot take turns with other pages. Give it a stream of its own.');
     return { url, selector: text(page.selector, 1000, 'Selector'), clicks, video: clicks.length > 0 && Boolean(page.video) };
   });
+}
+
+/** The channel that stands in when a TV channel cannot be shown. */
+function cleanFallback(value, channelUrl) {
+  if (!text(value, 4000, 'Fallback channel')) return '';
+  const url = cleanUrl(value, 'Fallback channel');
+  if (!channelOf(url)) throw new BadRequest('The fallback must be a TV channel of an HDHomeRun, such as http://192.168.1.50:5004/auto/v5.1');
+  if (url === channelUrl) throw new BadRequest('Choose a fallback that is another channel');
+  return url;
 }
 
 /** Validate a stream coming from the UI. `existing` is the saved stream when editing. */
@@ -147,6 +165,9 @@ export function cleanStream(input, existing, others = config.streams) {
   if (ip && !isIPv4(ip)) throw new BadRequest('Camera address must be an IPv4 address such as 192.168.1.60');
   const clash = ip && others.find(s => s.ip === ip && s.id !== existing?.id);
   if (clash) throw new BadRequest(`${ip} is already used by "${clash.name}"`);
+  // It follows the address until the user chooses something else.
+  const isChosen = existing?.ending && existing.ending !== usualEnding(existing.pages);
+  const ending = input.ending ?? (isChosen ? existing.ending : usualEnding(pages));
   // Even sizes only: H.264 with 4:2:0 colour cannot encode an odd width or height.
   const even = (value, min, max, label) => number(value, min, max, label) & ~1;
   return {
@@ -167,6 +188,8 @@ export function cleanStream(input, existing, others = config.streams) {
     fps: number(merged.fps, 1, 30, 'Frame rate'),
     bitrate: number(merged.bitrate, 0, 50000, 'Bitrate'),
     audio: choice(merged.audio, ['off', 'aac', 'g711'], 'Sound'),
+    ending: choice(ending, ['site', 'loop', 'stop'], 'When a video ends'),
+    fallback: channel ? cleanFallback(merged.fallback, pages[0].url) : '',
     cookieBanners: choice(merged.cookieBanners, ['decline', 'accept', 'leave'], 'Cookie banners'),
     keepAlive: Boolean(merged.keepAlive),
     reloadMinutes: number(merged.reloadMinutes, 0, 10080, 'Reload interval'),

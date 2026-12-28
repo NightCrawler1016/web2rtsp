@@ -130,6 +130,13 @@ export function createApi(app, server, { manager, backups, auth }) {
     await req.stream.importCookies(cookies);
     res.json({ count: cookies.length });
   });
+  app.post('/api/streams/:id/video/:action', async (req, res) => {
+    const { stream, params: { action } } = req;
+    if (!['play', 'pause', 'restart', 'back', 'forward'].includes(action)) throw new BadRequest('Unknown action');
+    if (!stream.video) throw new BadRequest('This stream has no video that can be paused');
+    await stream.session.steer(action);
+    res.json(stream.video);
+  });
   app.get('/api/streams/:id/log', (req, res) => res.json(logHistory(req.params.id)));
   app.get('/api/streams/:id/snapshot.jpg', async (req, res) => res.type('jpeg').send(await req.stream.snapshot()));
 

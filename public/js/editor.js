@@ -5,18 +5,20 @@ import { getState, refresh } from './main.js';
 import { freePath, pathFrom } from './paths.js';
 import { channelOf } from './tv.js';
 import { $, call, h, openForm, toast } from './ui.js';
+import { defaultEnding, isYouTube } from './youtube.js';
 
 const dialog = $('#editor');
 const form = $('form', dialog);
 const { elements } = form;
-const TEXT = ['name', 'source', 'view', 'audio', 'cookieBanners', 'feedMatch', 'ip', 'reloadMinutes'];
+const TEXT = ['name', 'source', 'view', 'audio', 'ending', 'fallback', 'cookieBanners', 'feedMatch', 'ip', 'reloadMinutes'];
 const NUMBERS = ['rotateSeconds', 'width', 'height', 'fps', 'zoom', 'bitrate'];
 const CHECKS = ['keepAlive', 'reencode'];
 let chosenName = ''; // of the TV channel chosen last, which another choice may replace
 let edited; // the stream as it was when the editor opened
 let followsName; // whether the address changes with the name
+let usualEnding; // what the pages do at the end of a video unless the user chooses something else
 const NEW = {
-  name: '', source: 'auto', view: 'video', audio: 'off', cookieBanners: 'decline', feedMatch: '', ip: '', reloadMinutes: 0,
+  name: '', source: 'auto', view: 'video', audio: 'off', ending: 'site', fallback: '', cookieBanners: 'decline', feedMatch: '', ip: '', reloadMinutes: 0,
   rotateSeconds: 30, width: 1280, height: 720, fps: 15, zoom: 100, bitrate: 0, keepAlive: true, reencode: false,
   pages: [{ url: '', selector: '', clicks: [], video: false }],
 };
@@ -48,6 +50,7 @@ export function openEditor(stream = NEW) {
   $('#path-start').textContent = `rtsp://${host}:${port}/`;
   followName();
   $('#advanced').open = false;
+  usualEnding = defaultEnding(stream.pages.map(({ url }) => url));
   arrange();
   openForm(dialog, async () => {
     const body = { pages: readPages() };
@@ -129,7 +132,13 @@ function arrange() {
   $('#add-page').hidden = isTv;
   // It replaces the page, which nobody expects of a whole rotation.
   $('#choose-channel').hidden = rows.length > 1;
-  $('#tv-note').hidden = !isTv;
+  for (const field of dialog.querySelectorAll('.tv-only')) field.hidden = !isTv;
+  const addresses = rows.map(row => $('input', row).value);
+  const usual = defaultEnding(addresses);
+  if (elements.ending.value === usualEnding) elements.ending.value = usual;
+  usualEnding = usual;
+  $('#youtube-note').hidden = !addresses.some(isYouTube);
+  $('#playlist-note').hidden = !addresses.some(address => isYouTube(address) && /\/playlist\?/.test(address));
   // Nobody could correct a wrong value while it is hidden.
   if (isTv) elements.zoom.value = NEW.zoom;
   for (const field of dialog.querySelectorAll('.custom-size')) field.hidden = elements.size.value !== 'custom';
@@ -176,7 +185,7 @@ $('#add-page').onclick = () => {
 };
 $('#choose-channel').onclick = () => chooseChannel($('#page-list input').value, ({ url, name }) => {
   // TV without sound, or as jerky as a traffic camera, is rarely what someone wants.
-  if ($('#tv-note').hidden) {
+  if ($('#fallback-field').hidden) {
     elements.fps.value = 30;
     if (elements.audio.value === 'off') elements.audio.value = 'g711';
   }
@@ -186,3 +195,4 @@ $('#choose-channel').onclick = () => chooseChannel($('#page-list input').value, 
   if (followsName) followName();
   arrange();
 });
+$('#choose-fallback').onclick = () => chooseChannel(elements.fallback.value || $('#page-list input').value, ({ url }) => { elements.fallback.value = url; });

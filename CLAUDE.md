@@ -8,7 +8,7 @@ Turns web pages into RTSP and ONVIF cameras. Node 26 ES modules, no build step, 
 - `server/stream.js` is the life cycle of one stream: find a direct feed, else capture the page
 - `server/browser.js` is one Chromium on its own virtual screen. `pagescripts.js` holds the functions that run inside pages, `clicks.js` decides which of the user's clicks are worth repeating
 - `server/feeds.js` recognises and checks feeds, `relay.js` lets one play on while its address is renewed, `pipeline.js` builds and watches ffmpeg, `encoder.js` picks GPU or CPU
-- `server/tuner.js` lists and checks the TV channels of an HDHomeRun. `public/js/tv.js` recognises their addresses, for the page and the server
+- `server/tuner.js` lists and checks the TV channels of an HDHomeRun. `public/js/tv.js` recognises their addresses and `youtube.js` those of YouTube, for the page and the server
 - `server/mediamtx.js` runs the RTSP server, `onvif.js` and `discovery.js` are the ONVIF side, `network.js` gives streams their own addresses
 - `server/backups.js` saves and restores the settings, `pictures.js` keeps the pictures of clicks, `folders.js` deletes the browser profiles
 - `docker/entrypoint.sh` starts it all. `$container` is `lxc` on Proxmox, where it does what Docker does by its settings, and `server/console.js` runs the app
@@ -32,6 +32,9 @@ Turns web pages into RTSP and ONVIF cameras. Node 26 ES modules, no build step, 
 - Children start through `setpriv` so that only `network.js` ever holds NET_ADMIN.
 - Never start two browsers on one profile folder. `Stream.#change` makes opening and closing take turns.
 - A player's own button is pressed before `video.play()` is tried. Some players hang on a black picture the other way round.
+- Only a few streams that had a direct feed are captured at the same time (`MAX_STAND_INS`), and a page that did not load is not captured at all. Otherwise a short outage of one site turns all its cameras into browsers and encoders, and the server never recovers.
+- `browser.js` goes through the frames of a page only with `framesOf`. Puppeteer throws at once for a frame that is gone, such as an advert. That once made the server lose track of freshly loaded pages, which then played on unseen until the computer was full.
+- The `select` filters in `pipeline.js` stop ffmpeg from making thousands of copies after a wrong time in a TV channel or a standstill of the computer.
 - The Unraid template has `/dev/dri` as a Path because an empty Device field stops the container from starting.
 
 ## AI Architectural & Pragmatism Rules

@@ -7,7 +7,7 @@ export async function call(method, path, body) {
     method,
     headers: body ? { 'content-type': 'application/json' } : {},
     body: body && JSON.stringify(body),
-  });
+  }).catch(() => { throw new Error('The server does not answer. Wait a moment and try again.'); });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== 'login') document.dispatchEvent(new Event('signed-out'));
   if (!res.ok) throw new Error(data.error ?? `The server answered with error ${res.status}`);

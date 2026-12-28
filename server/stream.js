@@ -1,4 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { availableParallelism, totalmem } from 'node:os';
 import path from 'node:path';
 import { channelOf } from '../public/js/tv.js';
 import { BrowserSession } from './browser.js';
@@ -30,10 +32,22 @@ const RENEW_PAUSE_MS = 20_000;
 // Opening the page more often than this costs more than capturing it.
 const RENEW_WORTH_MS = 180_000;
 const MAX_LATE = 3;
+// How often to look for a TV channel while its fallback plays.
+const CHANNEL_CHECK_MS = 600_000;
+const CHECKS_WITHOUT_TUNER = 6;
 // Twenty pages loading at once, after a start or when a site was away, would swamp the server.
 const MAX_OPENING = 3;
-const OPENING_MS = 10_000;
+const OPENING_MS = 60_000;
+// Cameras of one site can all need new addresses at the same time, and those that wait too long lose their feed.
+const RENEW_TURN_MS = 20_000;
 const opening = new Set();
+// Not among the others. When many cameras of one site are away, they open their pages all the time.
+const renewals = new Set();
+// When a site is up but its feeds are not, all its cameras would be captured at once. That takes
+// a processor core and 300 MB each, and a server that is too full never gets back to the feeds.
+const memory = Math.min(totalmem(), process.constrainedMemory() || Infinity);
+const MAX_STAND_INS = Math.max(1, Math.round(Math.min(availableParallelism(), memory / 2 ** 30) / 2));
+const standIns = new Set();
 
 // These take effect in the running browser. Anything else restarts the stream.
 const LIVE_FIELDS = new Set(['name', 'view', 'zoom', 'cookieBanners', 'keepAlive', 'reloadMinutes', 'rotateSeconds', 'ip', 'enabled']);
@@ -69,8 +83,11 @@ export class Stream {
     const feeds = [...this.#feeds.values()].map(({ url, type }) => ({ url, type }));
     // Reloading a page does not start its stream again, but it shows something new.
     const liveAt = this.#status.mode === 'browser' ? Math.max(this.#status.liveAt, this.session?.loadedAt ?? 0) : this.#status.liveAt;
-    return { ...this.cfg, status: { ...this.#status, liveAt, viewers: this.viewers, feeds, controlled: Boolean(this.session?.controllers) } };
+    return { ...this.cfg, status: { ...this.#status, liveAt, viewers: this.viewers, feeds, video: this.video, controlled: Boolean(this.session?.controllers) } };
   }
+
+  /** The video that recorders see, when it is one that the user can pause. */
+  get video() { return this.#status.mode === 'browser' ? this.session?.video ?? null : null; }
 
   /** Size and frame rate the stream really has, for ONVIF. */
   get format() {
@@ -132,6 +149,7 @@ export class Stream {
     if (!this.#run) return this.#apply(cfg);
 
     const wantsFeed = this.#wantsFeed();
+    if (!wantsFeed) standIns.delete(this);
     const rethink = this.#status.mode === 'feed' ? moved || !wantsFeed : wantsFeed && (moved || !couldUseFeed);
     if (rethink && !this.session?.controllers) return this.restart();
     this.#rethink ||= rethink;
@@ -156,12 +174,14 @@ export class Stream {
   async #loop(signal) {
     let failures = 0;
     while (!signal.aborted) {
-      const began = Date.now();
       try {
         await this.#once(signal);
+        failures = 0;
       } catch (err) {
         if (signal.aborted) return;
-        failures = Date.now() - began > HEALTHY_MS ? 1 : failures + 1;
+        // Not the time since the start, because waiting for a turn to open the page can take minutes.
+        const { liveAt } = this.#status;
+        failures = liveAt && Date.now() - liveAt > HEALTHY_MS ? 1 : failures + 1;
         const wait = failures === 1 ? 2 : Math.min(5 * 2 ** (failures - 2), MAX_WAIT_S);
         this.log.error(err.message);
         this.#set('retrying', `${err.message}. Trying again in ${wait} seconds.`, { mode: null });
@@ -173,14 +193,16 @@ export class Stream {
   async #once(signal) {
     if (channelOf(this.cfg.pages[0].url)) return this.#runChannel(signal);
     this.#set('starting', opening.size < MAX_OPENING ? 'Opening the page' : 'Waiting for other pages to load', { mode: null });
-    const session = await this.#acquireInTurn(signal);
+    // Cameras of a site lose their feeds together. Each keeps its place until it has a feed again or is captured.
+    const { promise: done, resolve: finish } = Promise.withResolvers();
+    const session = await this.#acquireInTurn(signal, { done: this.#wantsFeed() && this.#hadFeed() ? done : undefined });
     if (!session) return;
     this.#set('starting', 'Opening the page');
     let held = true;
     const letGo = async () => {
       if (!held) return;
       held = false;
-      await this.release(session);
+      await this.release(session).finally(finish);
     };
     try {
       if (this.cfg.pages[0].clicks.length) {
@@ -193,8 +215,15 @@ export class Stream {
         this.#set('starting', 'Looking for a direct video feed');
         feed = await this.#findFeed(session, this.cfg.source === 'feed' ? FEED_ONLY_MS : FEED_FIRST_MS, signal);
         if (signal.aborted) return;
-        if (!feed && this.cfg.source === 'feed') throw new Error('No usable video feed was found on the page');
       }
+      if (!feed && this.#wantsFeed()) {
+        await Promise.race([session.loaded, session.gone, sleep(CLICKS_WAIT_MS, signal)]);
+        if (signal.aborted) return;
+        // Capturing the browser's error page would take as much of the server as a camera.
+        if (session.loadError) throw new Error(session.loadError);
+        if (this.cfg.source === 'feed') throw new Error('No usable video feed was found on the page');
+      }
+      if (!feed) finish();
       feed ??= await this.#runBrowser(session, signal);
       if (!feed || signal.aborted) return;
       await letGo();
@@ -216,18 +245,74 @@ export class Stream {
 
   /** A TV channel comes straight from the tuner, without a browser. */
   async #runChannel(signal) {
+    const { pages: [{ url }], fallback } = this.cfg;
     this.#set('starting', 'Tuning in', { mode: null });
-    const feed = await tuneIn(this.cfg.pages[0].url, signal);
+    const rests = fallback && Date.now() < this.#feedRestsUntil;
+    const feed = rests ? new Error('This channel keeps stopping') : await tuneIn(url, signal).catch(err => err);
     if (signal.aborted) return;
+    if (!(feed instanceof Error)) return this.#runTuned(feed, signal);
+    if (!fallback) throw feed;
+    await this.#runFallback(feed.message, signal);
+  }
+
+  async #runTuned(feed, signal) {
     if (!feed.hasAudio && this.cfg.audio !== 'off') this.log.warn('The sound of this channel cannot be converted, so the stream is silent. ATSC 3.0 channels often have a second number with sound');
     await this.#runFeed(feed, signal);
   }
 
+  /** Show another channel until the one the user wants can be shown again. */
+  async #runFallback(reason, signal) {
+    const { pages: [{ url }], fallback } = this.cfg;
+    const feed = await tuneIn(fallback, signal).catch(err => err);
+    if (signal.aborted) return;
+    this.#feedRestsUntil = 0;
+    if (feed instanceof Error) throw new Error(`${reason}. The fallback does not work either: ${feed.message}`);
+    this.log.warn(`${reason}. Showing the fallback, channel ${channelOf(fallback)}`);
+    const ended = new AbortController();
+    const looking = this.#findChannel(url, AbortSignal.any([signal, ended.signal])).then(() => ended.abort());
+    try {
+      await this.#runTuned(feed, AbortSignal.any([signal, ended.signal]));
+      if (!signal.aborted) this.log.info(`Going back to channel ${channelOf(url)}`);
+    } finally {
+      ended.abort();
+      await looking;
+    }
+  }
+
+  /** Resolves when it is worth trying a channel again that could not be shown. */
+  async #findChannel(url, signal) {
+    for (let checks = 1; ; checks += 1) {
+      await sleep(CHANNEL_CHECK_MS, signal);
+      if (signal.aborted) return;
+      const fault = await tuneIn(url, signal).then(() => null, err => err);
+      // The fallback may have the last tuner. Without letting go of it now and then, nobody would ever know.
+      if (!fault || (fault.noTuner && checks % CHECKS_WITHOUT_TUNER === 0)) return;
+    }
+  }
+
   // ---- Direct feed ------------------------------------------------------
 
-  /** Look for a usable feed on the page. With `pathname`, only for the one with that path. */
+  /**
+   * Whether a direct feed of this page, with these clicks, has ever played. A restart must not forget that,
+   * because it is what people try when many feeds are away.
+   */
+  #hadFeed() {
+    try {
+      return sameStart(JSON.parse(readFileSync(this.#feedNote, 'utf8')), this.cfg.pages[0]);
+    } catch {
+      return false;
+    }
+  }
+
+  get #feedNote() { return path.join(this.dir, 'feed.json'); }
+
+  /**
+   * Look for a usable feed on the page, for some time after it has loaded. That can take most of
+   * a minute on a busy server. With `pathname`, only for the one with that path.
+   */
   async #findFeed(session, forMs, signal, pathname) {
-    const until = Date.now() + forMs;
+    let until = Infinity;
+    session.loaded.then(() => { until = session.loadError && forMs < Infinity ? 0 : Date.now() + forMs; });
     const tried = new Map();
     let misses = 0;
     while (Date.now() < until && !signal.aborted && !session.dead) {
@@ -266,7 +351,9 @@ export class Stream {
     const encoder = this.#feedFailures > (isTv ? 1 : 0) ? CPU : this.encoder;
     const how = copy ? 'no re-encoding' : `re-encoding with ${encoder.label}`;
     const slowKeys = copy && feed.keyframeSeconds > 4;
-    const source = isTv ? 'TV channel' : `Direct ${feed.type.toUpperCase()} feed`;
+    const isFallback = isTv && feed.url === this.cfg.fallback;
+    const channel = isFallback ? `Fallback channel ${channelOf(feed.url)}` : 'TV channel';
+    const source = isTv ? channel : `Direct ${feed.type.toUpperCase()} feed`;
     this.log.info(`${source}, ${feed.width}x${feed.height}, ${how}`);
     if (slowKeys) this.log.warn(`This feed has a keyframe only every ${feed.keyframeSeconds} seconds. If your recorder complains, turn on "Re-encode the direct feed".`);
     const began = Date.now();
@@ -277,14 +364,17 @@ export class Stream {
     const renewing = relay && this.#keepFresh(feed, relay, AbortSignal.any([signal, ended.signal]));
     try {
       await runFfmpeg(feedArgs(this.cfg, relay?.feed ?? feed, encoder, this.rtsp.localUrl(this.cfg.path)), signal, () => {
+        if (!isTv && !this.#hadFeed()) writeFile(this.#feedNote, JSON.stringify(this.cfg.pages[0]), { mode: 0o600 }).catch(err => this.log.warn(err.message));
         this.#set('live', `${source}, ${how}${slowKeys ? `. Keyframe every ${feed.keyframeSeconds} s` : ''}`, {
           mode: 'feed', width: size.width, height: size.height, fps: size.fps, bFrames: copy && feed.bFrames,
         });
         // ffmpeg can flood a DASH site with requests when it gets stuck, so do not wait long.
       }, { frozenSeconds: feed.type === 'dash' ? 10 : 30, cushionSeconds: feed.cushionSeconds });
     } catch (err) {
-      const lasted = (err.movedAt ?? Date.now()) - began;
+      const lasted = Date.now() - (err.stillFor ?? 0) - began;
       this.#feedFailures = lasted > HEALTHY_MS ? 0 : this.#feedFailures + 1;
+      // It can be tuned in, but does not play, also not without the GPU. Its fallback is better than trying that forever.
+      if (isTv && !isFallback && encoder === CPU && this.#feedFailures >= 2) this.#feedRestsUntil = Date.now() + CHANNEL_CHECK_MS;
       const hasPage = this.cfg.source === 'auto' && !isTv;
       if (hasPage && err.refused && lasted > HEALTHY_MS && lasted < FEED_REST_MS) {
         // At its end time, the site may only be late with a new one. Its clock can be a little ahead.
@@ -335,13 +425,14 @@ export class Stream {
   }
 
   async #findAgain({ pathname }, signal) {
-    const session = await this.#acquireInTurn(signal);
+    const { promise: done, resolve: finish } = Promise.withResolvers();
+    const session = await this.#acquireInTurn(signal, { places: renewals, done, turnMs: RENEW_TURN_MS });
     if (!session) return null;
     try {
       await Promise.race([session.loaded, session.gone, sleep(CLICKS_WAIT_MS, signal)]);
       return await this.#findFeed(session, FEED_ONLY_MS, signal, pathname);
     } finally {
-      await this.release(session);
+      await this.release(session).finally(finish);
     }
   }
 
@@ -349,6 +440,13 @@ export class Stream {
 
   /** Capture the page. Returns a feed if one turns up while capturing. */
   async #runBrowser(session, signal) {
+    if (this.#wantsFeed() && this.#hadFeed()) {
+      if (standIns.size >= MAX_STAND_INS) {
+        this.#feedRestsUntil = 0;
+        throw new Error('The direct feed is not there, and this server has no room to capture one more page instead. If this page has no feed any more, set its video source to "Always capture the page"');
+      }
+      standIns.add(this);
+    }
     const local = new AbortController();
     const halt = () => local.abort();
     signal.addEventListener('abort', halt);
@@ -369,16 +467,18 @@ export class Stream {
         halt();
       });
     }
-    // Let the page draw first, so recordings do not start with a blank screen.
-    await Promise.race([session.loaded, session.gone, sleep(PAGE_WAIT_MS, signal)]);
-    const capturing = this.#capture(session, local.signal);
+    let capturing;
     try {
+      // Let the page draw first, so recordings do not start with a blank screen.
+      await Promise.race([session.loaded, session.gone, sleep(PAGE_WAIT_MS, signal)]);
+      capturing = this.#capture(session, local.signal);
       await Promise.race([capturing, session.gone]);
       return found;
     } finally {
       halt();
-      await capturing.catch(() => {});
+      await capturing?.catch(() => {});
       signal.removeEventListener('abort', halt);
+      standIns.delete(this);
     }
   }
 
@@ -429,20 +529,23 @@ export class Stream {
     return this.#session;
   }
 
-  /** Open the browser when few other streams are opening theirs. A user who wants to use it does not wait. */
-  async #acquireInTurn(signal) {
-    while (opening.size >= MAX_OPENING && !signal.aborted) await Promise.race([...opening, sleep(OPENING_MS, signal)]);
+  /**
+   * Open the browser when few other streams are opening theirs. The next one follows when the page has
+   * loaded or failed, or when `done` resolves, but not later than after `turnMs`. A user who wants to
+   * use the browser does not wait.
+   */
+  async #acquireInTurn(signal, { places = opening, done, turnMs = OPENING_MS }) {
+    while (places.size >= MAX_OPENING && !signal.aborted) await Promise.race([...places, sleep(OPENING_MS, signal)]);
     if (signal.aborted) return null;
     const { promise, resolve } = Promise.withResolvers();
     const leave = () => {
-      opening.delete(promise);
+      places.delete(promise);
       resolve();
     };
-    opening.add(promise);
+    places.add(promise);
     try {
       const session = await this.acquire();
-      // Not for long, because a page that hangs must not hold up the others.
-      Promise.race([session.loaded, session.gone, sleep(OPENING_MS, signal)]).then(leave, leave);
+      Promise.race([done ?? session.loaded, session.gone, sleep(turnMs, signal)]).then(leave, leave);
       return session;
     } catch (err) {
       leave();

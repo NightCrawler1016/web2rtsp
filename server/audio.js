@@ -15,7 +15,7 @@ async function launch() {
   const proc = start('pulseaudio', [
     '-n', '--daemonize=no', '--exit-idle-time=-1', '--use-pid-file=no', '--disallow-exit',
     '-L', `module-native-protocol-unix auth-anonymous=1 socket=${SOCKET}`,
-  ]);
+  ], { vital: true });
   proc.exited.then(() => {
     daemon = undefined;
     for (const lost of listeners) lost();

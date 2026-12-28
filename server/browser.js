@@ -6,12 +6,15 @@ import { addSpeaker } from './audio.js';
 import { isControl, isOptional, isPreparation, sameStart, stepsFrom } from './clicks.js';
 import { looksLikeFeed } from './feeds.js';
 import {
-  describePoint, elementAt, fillFrame, findVideo, playVideo, pressPlay, reportClicks, scrollPlace, selectorFor, tidyPage, unfillFrame, videoState,
+  describePoint, elementAt, fillFrame, findVideo, keepVideo, playVideo, pressPlay, reportClicks, scrollPlace, selectorFor, steerVideo, tidyPage,
+  unfillFrame, videoMessage, videoState,
 } from './pagescripts.js';
 import { capture, sleep, start, stop, withTimeout } from './process.js';
 
 const CHROMIUM = fileURLToPath(new URL('./chromium.sh', import.meta.url));
 const TICK_MS = 2000;
+const MAX_REST_MS = 30_000;
+const FORGET_MS = 600_000;
 const STALL_MS = 45_000;
 const MAX_STALL_MS = 600_000;
 const RETRY_MS = 30_000;
@@ -36,6 +39,10 @@ const pageOf = url => {
 const siteOf = url => URL.parse(url)?.hostname.split('.').slice(-2).join('.');
 /** Pages can hang, so nothing may wait long for one. Gives null when it takes too long or fails. */
 const soon = task => withTimeout(task, 4000, 'timeout').catch(() => null);
+/** Adverts come and go in frames. Asking one that is gone throws at once, which soon() cannot catch. */
+function* framesOf(page) {
+  for (const frame of page.frames()) if (!frame.detached) yield frame;
+}
 const loadFailure = err => `The page did not load: ${err.message.replace(/ at http.*/s, '')}`;
 
 // Chromium's own sandbox needs user namespaces, which Docker blocks by default.
@@ -56,6 +63,7 @@ export class BrowserSession {
   #ours = new WeakSet(); // also has the pages that are still loading
   #active = 0;
   #shownAt = 0;
+  #forgotAt = Date.now();
   #busy = Promise.resolve();
   #screen;
   #windows;
@@ -113,6 +121,8 @@ export class BrowserSession {
     // Left behind when the container is stopped hard. Chromium then believes
     // another computer is using the profile and refuses to start.
     for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) rmSync(path.join(profile, name), { force: true });
+    // Every start puts 4 MB here, and a browser that is closed within seconds leaves them.
+    rmSync(path.join(profile, 'BrowserMetrics'), { recursive: true, force: true });
 
     signal.throwIfAborted();
     // Only for the start. Later there are sign-ins to save, so close() ends the browser.
@@ -179,6 +189,13 @@ export class BrowserSession {
   /** When a page of this stream was loaded last. */
   get loadedAt() { return Math.max(0, ...this.#tabs.map(tab => tab.loadedAt)); }
 
+  /** Why there is nothing to see, when the site did not answer. A page that only takes too long does show something. */
+  get loadError() {
+    const tab = this.#tab;
+    // An aborted one is a download, such as a feed whose address was entered. That can be used without the page.
+    return tab?.error && !tab.error.includes('ERR_ABORTED') && !tab.page.url().startsWith('http') ? tab.error : null;
+  }
+
   close() { return this.#closing ??= this.#shutDown(); }
 
   async #shutDown() {
@@ -238,6 +255,9 @@ export class BrowserSession {
       entry, page: page ?? await this.#browser.newPage({ background: true }),
       error: null, refused: null, dueAt: Infinity, hung: 0, nudgedAt: Date.now(), tidiedAt: null, playPresses: 0, pressedAt: 0, missing: false,
       video: null, played: entry.video, time: -1, stallLimit: STALL_MS,
+      playsIn: null, // the frame of the main video, also when that is gone
+      state: null, isPaused: false, rests: false, growths: 0, // see get video()
+      tendAt: 0, // not before this time
       // What the user did since the page loaded, on top of what was repeated for them.
       start: entry.url, atHome: true, clicks: [], repeated: [], movedFrom: null,
       repeating: !entry.clicks.every(isPreparation), // whether it is on its way to what the user opened
@@ -270,7 +290,7 @@ export class BrowserSession {
       const atHome = [tab.entry.url, tab.landedAt ?? url].some(home => pageOf(home) === pageOf(url));
       const isReload = tab.landedAt && (failed || Date.now() - tab.loadedAt > STALL_MS);
       // Not started yet, because an address can have a one-time code of a sign-in in it at first.
-      Object.assign(tab, { start: null, atHome, clicks: [], repeated: [], movedFrom: null, filled: null });
+      Object.assign(tab, { start: null, atHome, clicks: [], repeated: [], movedFrom: null, filled: null, isPaused: false });
       if (isReload && !this.controllers) this.#checkClicks(tab);
     });
     // Requests answered by a service worker are otherwise invisible to feed detection.
@@ -402,7 +422,8 @@ export class BrowserSession {
     if (asked && !this.controllers) this.#checkClicks(tab);
     // A video that has played before is expected to come back.
     if (old) Object.assign(tab, { played: old.played || tab.played, stallLimit: old.stallLimit });
-    if (!tab.error) await this.#tend(tab);
+    // Whatever goes wrong here, this page and the old one must not stay open unseen. They would play on for days.
+    if (!tab.error) await this.#tend(tab).catch(err => this.log.warn(err.message));
     this.#tabs[index] = tab;
     if (index === this.#active) await soon(tab.page.bringToFront());
     if (old) await soon(old.page.close());
@@ -437,6 +458,10 @@ export class BrowserSession {
 
   async #tick() {
     await this.#saveCookies().catch(() => {});
+    if (Date.now() - this.#forgotAt > FORGET_MS) {
+      this.#forgotAt = Date.now();
+      for (const { page } of this.#tabs) await this.#forgetLoads(page);
+    }
     // Hands off while someone is using the page.
     if (this.controllers || !this.#tabs.length) return;
 
@@ -449,7 +474,26 @@ export class BrowserSession {
           .finally(() => { this.#loading = null; });
       }
     }
-    if (!this.#tab.error && await this.#responds(this.#tab)) await this.#tend(this.#tab);
+    const tab = this.#tab;
+    if (tab.error || !await this.#responds(tab) || Date.now() < tab.tendAt) return;
+    const began = Date.now();
+    await this.#tend(tab);
+    // Some pages grow for days, and looking through them then takes seconds of work. A new page is still changing.
+    if (began - tab.loadedAt > BANNER_WINDOW_MS) tab.tendAt = Date.now() + Math.min(5 * (Date.now() - began), MAX_REST_MS);
+  }
+
+  /**
+   * Puppeteer has Chromium record what a page loads: the last 200 MB, and a note of every request for
+   * as long as the page is open. Turning that off and on makes it forget them, or they fill the memory
+   * within days.
+   */
+  async #forgetLoads(page) {
+    const clients = new Set([...page.frames(), ...page.workers()].map(({ client }) => client));
+    await soon(Promise.all([...clients].flatMap(client => [
+      client.send('Network.disable'),
+      client.send('Network.enable', { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }),
+    ])));
+    await soon(page.setBypassServiceWorker(true)); // was turned off with it
   }
 
   async #tend(tab) {
@@ -482,8 +526,10 @@ export class BrowserSession {
 
   /** Whether the page still answers. One that has not for a while is replaced. */
   async #responds(tab) {
+    // The player of another site is a program of its own, which can hang while the page around it goes on.
+    const frames = [tab.page.mainFrame(), tab.playsIn].filter(frame => frame && !frame.detached);
     try {
-      await withTimeout(tab.page.evaluate('1'), 10_000, 'timeout');
+      await withTimeout(Promise.all(frames.map(frame => frame.evaluate('1'))), 10_000, 'timeout');
     } catch (err) {
       if (err.message === 'timeout') {
         tab.hung += 1;
@@ -511,7 +557,7 @@ export class BrowserSession {
       // A hacked page could forward to a "let this app into your account?" page. Never agree to anything there.
       home: siteOf(tab.page.url()) === siteOf(tab.entry.url),
     };
-    for (const frame of tab.page.frames()) {
+    for (const frame of framesOf(tab.page)) {
       const clicked = await soon(frame.evaluate(tidyPage, options));
       if (clicked) this.log.info(clicked);
     }
@@ -521,7 +567,7 @@ export class BrowserSession {
   async #findMainVideo(tab, { start = false } = {}) {
     let best = null;
     let resting = false; // whether any of them waits for a start
-    for (const frame of tab.page.frames()) {
+    for (const frame of framesOf(tab.page)) {
       const element = (await soon(frame.evaluateHandle(findVideo)))?.asElement();
       if (element && start) await soon(element.evaluate(playVideo));
       const state = element && await soon(element.evaluate(videoState));
@@ -543,7 +589,7 @@ export class BrowserSession {
     if (Date.now() - tab.pressedAt < PRESS_WAIT_MS) return true;
     if (tab.playPresses >= 3) return false;
     let pressed = false;
-    for (const frame of tab.page.frames()) pressed = await soon(frame.evaluate(pressPlay)) || pressed;
+    for (const frame of framesOf(tab.page)) pressed = await soon(frame.evaluate(pressPlay)) || pressed;
     if (pressed) Object.assign(tab, { playPresses: tab.playPresses + 1, pressedAt: Date.now() });
     return pressed;
   }
@@ -551,7 +597,13 @@ export class BrowserSession {
   /** Keep the main video playing, and reload the page when it freezes. */
   async #watchVideo(tab) {
     const fills = this.cfg.view === 'video' && !tab.entry.selector;
+    tab.rests = Boolean(await soon(tab.video?.element.evaluate(keepVideo, this.cfg.ending, tab.isPaused)));
     let state = await soon(tab.video?.element.evaluate(videoState));
+    // At its end, or because the user paused it, it stands still on purpose. Not when the site has taken it away.
+    if (tab.rests && state?.length) {
+      Object.assign(tab, { state, movedAt: Date.now() });
+      return;
+    }
     if (!state?.connected || state.paused) {
       let found = await this.#findMainVideo(tab);
       // The player's own button comes first. Some players only fetch their video when it is
@@ -565,8 +617,14 @@ export class BrowserSession {
       if (fills && found && tab.video && !await soon(found.element.evaluate(el => el.matches(':popover-open')))) await this.#unframe(tab);
       await soon(tab.video?.element.dispose());
       tab.video = found;
+      if (found) tab.playsIn = found.frame;
       state = found?.state;
     }
+    const before = tab.state;
+    // What is there of a live video often gets longer all the time. After an advert that happens once.
+    if (!before || !state || state.time < before.time) tab.growths = 0;
+    else if (before.length && state.length > before.length + 1) tab.growths += 1;
+    tab.state = state;
     // Sites swap the video for a message when it breaks. That is no better than a frozen one.
     const lost = !state && tab.played && fills;
     if (!state && !lost) return;
@@ -586,7 +644,8 @@ export class BrowserSession {
     // the "fill with the video" view treats that as a fault.
     if (!tab.played && this.cfg.view !== 'video') return;
     if (now - tab.movedAt < tab.stallLimit) return;
-    this.log.warn(`The video has ${lost ? 'been gone' : 'not moved'} for ${Math.round((now - tab.movedAt) / 1000)} seconds, reloading the page`);
+    const reason = tab.playsIn && !tab.playsIn.detached && await soon(tab.playsIn.evaluate(videoMessage));
+    this.log.warn(`The video has ${lost ? 'been gone' : 'not moved'} for ${Math.round((now - tab.movedAt) / 1000)} seconds, reloading the page${reason ? `. It says: ${reason}` : ''}`);
     tab.stallLimit = Math.min(tab.stallLimit * 2, MAX_STALL_MS);
     tab.dueAt = now;
   }
@@ -617,7 +676,7 @@ export class BrowserSession {
   }
 
   async #unframe(tab) {
-    for (const frame of tab.page.frames()) await soon(frame.evaluate(unfillFrame));
+    for (const frame of framesOf(tab.page)) await soon(frame.evaluate(unfillFrame));
     tab.filled = null;
   }
 
@@ -726,6 +785,9 @@ export class BrowserSession {
         // Go back to the one being streamed.
         if (tab.page.url() !== tab.landedAt) tab.dueAt = Date.now();
         this.#checkClicks(tab);
+        // Paused before, and started in the live browser.
+        const state = tab.isPaused && await soon(tab.video?.element.evaluate(videoState));
+        if (state && !state.paused) tab.isPaused = false;
       }
     });
   }
@@ -778,6 +840,26 @@ export class BrowserSession {
   /** Show the page unfilled, so the user can see everything there is to pick. */
   showWholePage() { return this.#exclusive(() => this.#unframe(this.#tab)); }
 
+  /** How far the main video is, when it is one with an end. There is nothing to pause about a live one. */
+  get video() {
+    const { state, growths, isPaused, rests } = this.#tab ?? {};
+    return state?.length && growths < 2 ? { time: state.time, length: state.length, isPaused: isPaused || rests } : null;
+  }
+
+  /** Do what the user wants with the main video: play, pause, restart, back or forward. */
+  steer(action) {
+    return this.#exclusive(async () => {
+      // The page can have changed while this waited for its turn.
+      if (!this.video) return;
+      const tab = this.#tab;
+      if (action === 'pause') tab.isPaused = true;
+      if (action === 'play' || action === 'restart') tab.isPaused = false;
+      await soon(tab.video?.element.evaluate(steerVideo, action, tab.isPaused));
+      tab.rests = tab.isPaused;
+      tab.state = await soon(tab.video?.element.evaluate(videoState));
+    });
+  }
+
   /** Whether a page of the stream already shows this, because the user went there. */
   isAt(index, { url, clicks }) {
     return this.#tabs[index]?.page.url() === url || (this.controllers > 0 && clicks.length > 0);
@@ -790,7 +872,7 @@ export class BrowserSession {
       for (const [index, tab] of this.#tabs.entries()) {
         const entry = cfg.pages[index];
         if (tab.entry.url !== entry.url) {
-          Object.assign(tab, { landedAt: tab.page.url(), played: false, atHome: true });
+          Object.assign(tab, { landedAt: tab.page.url(), played: false, atHome: true, isPaused: false });
           // The user moved a map and saved its new address. What counts from there is the same as for a click there.
           if (tab.movedFrom && tab.movedFrom !== entry.url) {
             const here = { what: '', from: tab.movedFrom, url: entry.url };

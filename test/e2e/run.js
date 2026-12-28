@@ -306,12 +306,17 @@ const scenarios = {
   },
 
   // The tuner has room for one channel at a time.
+  async address(t) {
+    const stream = await t.open(['/feed.m3u8'], {});
+    t.check('the address of a feed works in place of a page', stream.status.mode === 'feed', stream.status.message);
+  },
+
   async tv(t) {
     const opening = t.open(['http://tuner.test:5004/auto/v5.1'], { width: 1280, height: 720, fps: 30, audio: 'g711' });
     const channels = await api('POST', '/api/channels', { address: 'tuner.test' }).then(res => res.json());
     const about = channels.map(({ number, name, isHd, isSilent, isProtected }) => [number, name, isHd && 'hd', isSilent && 'silent', isProtected && 'protected'].filter(Boolean).join(' ')).join(', ');
     t.check('lists the channels of an HDHomeRun', about === '5.1 FIXT-HD hd, 5.2 FIXT-SD, 79.1 LOCKED hd protected, 105.1 FIXT-4K hd silent', about);
-    const [hd, sd] = channels;
+    const [hd, sd, locked] = channels;
     const stream = await opening;
     t.check('at the address that is used here', stream.pages[0].url === hd.url, hd.url);
     const { video, audio, err } = await probe(rtspUrl(stream));
@@ -334,7 +339,79 @@ const scenarios = {
     t.check('and gets the channel when one is', second);
     const wide = await lookFor(second, frame => isFilled(frame) && isExact(frame));
     t.check('a small widescreen channel fills the picture', wide.passed, wide.seen);
+
+    await api('PUT', `/api/streams/${id}`, { pages: [{ url: locked.url }] });
+    await press({ name: sd.name }, 'Edit', 'Choose the fallback from an HDHomeRun', `Channel=${sd.number} ${sd.name}`, 'Use this channel', 'Save');
+    const third = await waitFor(async () => {
+      const { state, message } = await find();
+      return state === 'live' && message.startsWith(`Fallback channel ${sd.number}`);
+    }, 60);
+    t.check('another channel stands in for one that cannot be shown', third, (await find()).message);
+    const standIn = await lookFor(second, frame => isFilled(frame) && isExact(frame));
+    t.check('and fills the picture', standIn.passed, standIn.seen);
     await api('DELETE', `/api/streams/${id}`);
+  },
+
+  // Capturing the error page of every camera of a site would be too much for the server.
+  async outage(t) {
+    const stream = await t.open(['/harbor'], {});
+    await fetch(`${siteUrl}/close-harbor${new URL(stream.status.feeds[0].url).search}`);
+    const seen = new Set();
+    const isBack = await waitFor(async () => {
+      const { mode, state, message } = (await appState()).streams.find(({ id }) => id === stream.id).status;
+      seen.add(mode ?? message.split(':')[0]);
+      return state === 'live' && seen.size > 1;
+    }, 180);
+    t.check('nothing is captured while the site does not answer', seen.has('The page did not load') && !seen.has('browser'), [...seen].join(', '));
+    const { frames } = await watch(stream, 8);
+    t.check('and the feed plays again afterwards', isBack && movingSeconds(frames) >= 4, `${movingSeconds(frames).toFixed(0)} s`);
+  },
+
+  async hang(t) {
+    const stream = await t.open(['/hang']);
+    const began = Date.now();
+    const again = await waitFor(async () => (await siteState())['/hanging'] > 1, 100);
+    t.check('a player that hangs inside a frame gets a new browser', again, `after ${Math.round((Date.now() - began) / 1000)} s`);
+    const { passed, seen } = await lookFor(stream, isFilled);
+    t.check('and plays again', passed, seen);
+  },
+
+  async adverts(t) {
+    await t.open(['/adverts'], { ...SMALL, source: 'browser', reloadMinutes: 1 });
+    await waitFor(async () => (await siteState())['/adverts'] >= 3, 150);
+    const { '/adverts': loads } = await siteState();
+    const alone = await waitFor(async () => (await siteState()).staying === 1, 20);
+    t.check('a page that was loaded again does not stay open', loads >= 3 && alone, `${(await siteState()).staying} open after ${loads} loads`);
+  },
+
+  async ending(t) {
+    const stream = await t.open(['/film'], { ...SMALL, ending: 'loop' });
+    const loads = async () => (await siteState())['/film'];
+    const find = async () => (await appState()).streams.find(({ id }) => id === stream.id).status.video;
+    await lookFor(stream, isFilled);
+    const { frames } = await watch(stream, 20);
+    t.check('a video with an end is played again and again', movingSeconds(frames) >= 15 && await loads() === 1, `${movingSeconds(frames).toFixed(0)} s, page opened ${await loads()} times`);
+    t.check('and always fills the picture, whatever size its player sets', frames.length > 0 && frames.every(isFilled), `${frames.filter(frame => !isFilled(frame)).length} of ${frames.length} pictures not filled`);
+
+    await press(stream, 'Edit', 'When a video ends=Stop', 'Save');
+    const stopped = await waitFor(async () => (await find())?.isPaused, 60);
+    const opened = await loads();
+    // Longer than a frozen video may stand still.
+    const still = await watch(stream, 55);
+    t.check('or stops with its last picture', stopped && still.frames.length > 0 && still.frames.every(isFilled) && !movingSeconds(still.frames) && await loads() === opened, `${movingSeconds(still.frames).toFixed(0)} s of movement, page opened ${await loads() - opened} times more`);
+
+    const steer = action => api('POST', `/api/streams/${stream.id}/video/${action}`, {}).then(res => res.json());
+    await steer('restart');
+    const { time, isPaused } = await steer('pause');
+    await sleep(6000);
+    const later = await find();
+    t.check('it can be started over and paused', isPaused && later.isPaused && time < 5 && later.time - time < 1, `${time.toFixed(1)} s, later ${later.time.toFixed(1)} s`);
+    // The clip is short, so connect before it plays.
+    const watching = watch(stream, 14);
+    await sleep(4000);
+    await steer('play');
+    const { frames: playing } = await watching;
+    t.check('and goes on', movingSeconds(playing) >= 1.5, `${movingSeconds(playing).toFixed(1)} s`);
   },
 
   // The page asks after a minute without activity.
@@ -672,6 +749,14 @@ const scenarios = {
     await sleep(1000);
     const alive = await fetch(`${appUrl}/api/health`).then(res => res.ok, () => false);
     t.check('clients that vanish while connecting do no harm', alive);
+
+    const tasks = (await mustDocker(['exec', APP, 'ps', '-eo', 'pid=,ppid=,ni=,comm='])).split('\n').map(line => line.trim().split(/\s+/));
+    const [server] = tasks.find(([, parent, , name]) => parent === '1' && name.startsWith('node')) ?? [];
+    // Only what the server started. The test itself runs programs in the container too.
+    const started = tasks.filter(([, parent]) => parent === server);
+    const isRight = ([, , nice, name]) => Number(nice) === (/^(mediamtx|pulseaudio)/.test(name) ? 0 : 10);
+    const seen = [...new Set(started.map(([, , nice, name]) => `${name} ${nice}`))].join(', ');
+    t.check('browsers and encoders let the web page go first', /chrom/.test(seen) && /ffmpeg/.test(seen) && started.every(isRight), seen);
   },
 
   // Proxmox runs the image as an LXC container, without a restart policy and with its network card on the LAN.

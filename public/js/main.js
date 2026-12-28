@@ -1,5 +1,6 @@
 import { showCards } from './cards.js';
 import { openEditor } from './editor.js';
+import { updatePreview } from './preview.js';
 import { openSettings } from './settings.js';
 import { $, call, showError } from './ui.js';
 
@@ -37,6 +38,7 @@ function render() {
   $('#backup-problem').hidden = !backupProblem;
   $('#backup-problem').textContent = backupProblem;
   showCards(streams, settings.previews);
+  updatePreview();
 }
 
 // ---- Signing in -----------------------------------------------------------

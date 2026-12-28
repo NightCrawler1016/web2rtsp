@@ -21,6 +21,9 @@ const bitrateOf = cfg => cfg.bitrate || autoBitrate(cfg);
 /** Record a virtual screen. */
 export function captureArgs(cfg, session, encoder, url) {
   const audio = AUDIO[cfg.audio];
+  // After a standstill the pictures it missed come all at once. Without this, all of them would be
+  // converted and encoded, and gaps filled with copies, so a busy computer would get even more to do.
+  const prepare = `select='isnan(prev_selected_t)+gte(t-prev_selected_t,${0.25 / cfg.fps})'`;
   return [
     ...BASE, ...encoder.init,
     '-thread_queue_size', '64', '-f', 'x11grab', '-draw_mouse', '0',
@@ -28,7 +31,7 @@ export function captureArgs(cfg, session, encoder, url) {
     // -isync puts sound and picture on one clock. Without it ffmpeg believes the picture is
     // ahead by however much later the sound opened, and grabs only one picture per that time.
     ...(audio ? ['-isync', '0', '-thread_queue_size', '1024', '-f', 'pulse', '-i', session.speaker.source] : []),
-    '-map', '0:v', ...videoArgs(encoder, { fps: cfg.fps, bitrate: bitrateOf(cfg) }),
+    '-map', '0:v', ...videoArgs(encoder, { fps: cfg.fps, bitrate: bitrateOf(cfg), prepare }), '-fps_mode', 'vfr',
     ...(audio ? ['-map', '1:a', ...audio] : []),
     ...publish(url),
   ];
@@ -45,6 +48,9 @@ export function feedArgs(cfg, feed, encoder, url) {
   const isTv = feed.type === 'tv';
   const { width: w, height: h, fps } = cfg;
   const prepare = [
+    // One bit error can give a picture of a TV channel a time hours ahead, and the frame rate filter below
+    // would fill all of them with copies. ffmpeg itself puts jumps of more than 10 seconds right.
+    ...(['tv', 'hls'].includes(feed.type) ? ["select='isnan(prev_selected_t)+lt(abs(t-prev_selected_t),12)'"] : []),
     ...(isTv ? ['bwdif=send_frame:auto:interlaced'] : []),
     ...(feed.needsHdColors ? ['setparams=colorspace=bt709'] : []),
     // By the shape of the picture and not by its pixels, which are not square on many small TV channels.
@@ -77,14 +83,15 @@ const BEHIND_MS = 15_000;
  * site uses some of it up. Once it is gone, video only arrives in bursts, and
  * starting over is the way to get it back.
  *
- * When the picture stood still, the error has the time of the last one in `movedAt`.
+ * When the picture stood still, the error says in `stillFor` for how many milliseconds.
  */
 export async function runFfmpeg(args, signal, onLive, { frozenSeconds = 30, cushionSeconds = Infinity } = {}) {
   let pictures = '';
-  let movedAt = Date.now();
+  // Not Date.now(). When the clock of the computer is set, that would look like a standstill of all streams.
+  let movedAt = performance.now();
   let liveAt = 0;
   let behindFrom = 0;
-  let behindAt = 0;
+  let behindAt = -Infinity;
   let fault = '';
   const proc = start('ffmpeg', args, {
     env: PULSE_ENV,
@@ -93,9 +100,9 @@ export async function runFfmpeg(args, signal, onLive, { frozenSeconds = 30, cush
       const now = /out_time_us=(\d+)/.exec(String(chunk))?.[1];
       if (!now || count === pictures) return;
       pictures = count;
-      movedAt = Date.now();
+      movedAt = performance.now();
       if (!liveAt && Number(now) > 0) {
-        liveAt = Date.now() - Number(now) / 1000;
+        liveAt = movedAt - Number(now) / 1000;
         onLive();
       }
       if (movedAt - liveAt - Number(now) / 1000 <= cushionSeconds * 1000) return;
@@ -111,8 +118,14 @@ export async function runFfmpeg(args, signal, onLive, { frozenSeconds = 30, cush
     halt();
   };
   signal.addEventListener('abort', halt);
+  // These get their times from the clock of the computer. After it was set forward by hours, ffmpeg
+  // would fill all of them with copies, as fast as the processor can.
+  const usesClock = args.includes('x11grab') || args.includes('-use_wallclock_as_timestamps');
+  const clock = () => Date.now() - performance.now();
+  const clockAtStart = clock();
   const watchdog = setInterval(() => {
-    if (Date.now() - movedAt > frozenSeconds * 1000) end(`No new picture for ${frozenSeconds} seconds`);
+    if (usesClock && Math.abs(clock() - clockAtStart) > 30_000) end('The clock of the computer was set');
+    if (performance.now() - movedAt > frozenSeconds * 1000) end(`No new picture for ${frozenSeconds} seconds`);
   }, 2000);
   if (signal.aborted) halt();
   const { code, tail } = await proc.exited;
@@ -124,6 +137,6 @@ export async function runFfmpeg(args, signal, onLive, { frozenSeconds = 30, cush
   if (/40[13] (Unauthorized|Forbidden)/.test(tail.split('\n').slice(-5).join())) {
     throw Object.assign(new Error('The site refused the address of the feed'), { refused: true });
   }
-  if (fault) throw Object.assign(new Error(fault), { movedAt });
+  if (fault) throw Object.assign(new Error(fault), { stillFor: performance.now() - movedAt });
   throw new Error(hideAddresses(`Video stopped (${code}): ${tail.split('\n').at(-1)}`));
 }

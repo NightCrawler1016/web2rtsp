@@ -65,6 +65,7 @@ export class MediaMtx {
         paths: Object.fromEntries([...this.#paths.values()].map(s => [s.path, pathConfig(s)])),
       }), { mode: 0o600 });
       this.#proc = start('mediamtx', [this.#file], {
+        vital: true,
         onStdout: chunk => String(chunk).split('\n').filter(line => / (WAR|ERR) /.test(line)).forEach(line => this.log.warn(line.slice(20))),
       });
       const { code, tail } = await this.#proc.exited;

@@ -109,7 +109,8 @@ menu { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; ma
 .check input { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
 .unit { display: flex; align-items: center; gap: .5rem; font-weight: 400; color: var(--quiet); }
 .unit input { max-width: 7rem; color: var(--text); }
-#path-field { display: grid; gap: .5rem; }
+#path-field, #fallback-field { display: grid; gap: .5rem; }
+#choose-fallback { justify-self: start; }
 #path-field input { max-width: none; flex: 1 1 10rem; }
 #path-start { overflow-wrap: anywhere; }
 fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: .5rem; min-width: 0; }
@@ -158,7 +159,9 @@ details .fields { margin-top: 1rem; }
 #log .warn { color: var(--wait); }
 #settings form, #backups { display: grid; gap: 1rem; }
 #settings form ~ form, #backups { border-top: 1px solid var(--line); padding-top: 1rem; }
-.buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+#player span { color: var(--quiet); font-variant-numeric: tabular-nums; }
+#player [data-toggle] { min-width: 5.5rem; }
 #backups ul { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow: auto; }
 #backups li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .1rem .8rem; padding: .4rem 0; border-top: 1px solid var(--line); }
 #backups li small { overflow-wrap: anywhere; }

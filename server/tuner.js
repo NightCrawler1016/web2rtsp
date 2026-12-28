@@ -47,7 +47,8 @@ export async function tuneIn(url, signal) {
   const found = await inspectFeed({ type: 'tv', url, headers: {} }, async () => [], signal).catch(err => err);
   await sleep(PAUSE_MS, signal);
   if (!(found instanceof Error)) return found;
-  throw new Error(await refusalOf(url, signal) ?? `This channel cannot be shown: ${found.message}`);
+  const refusal = await refusalOf(url, signal);
+  throw Object.assign(new Error(refusal ?? `This channel cannot be shown: ${found.message}`), { noTuner: [REASONS[804], REASONS[805]].includes(refusal) });
 }
 
 /** Why the tuner does not send a channel, or null when it does. */

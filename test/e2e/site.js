@@ -77,6 +77,7 @@ function hlsRefusal(req, url) {
 }
 
 const away = new Map(); // until when addresses with this token do not answer
+let harborIsBackAt = 0;
 
 function sendHls(req, res, url) {
   if (away.get(url.searchParams.get('token')) > Date.now()) return res.writeHead(503).end();
@@ -109,6 +110,8 @@ const pages = {
   </script>`, { headers: { 'set-cookie': 'viewer=1; Path=/; HttpOnly' } }),
 
   '/lasting': (...args) => pages['/live'](...args),
+  // A site that can go away completely.
+  '/harbor': (req, res, url) => (Date.now() < harborIsBackAt ? req.socket.destroy() : pages['/live'](req, res, url)),
 
   '/embed': (req, res) => html(res, `<div style="height:1500px">${LOREM.repeat(4)}
     <div style="width:320px;height:180px;margin-left:200px;overflow:hidden;transform:scale(.9)">
@@ -139,6 +142,33 @@ const pages = {
       arm();
     </script>`);
   },
+
+  // Like YouTube: the player sets its own size, starts again when it is paused without its own button,
+  // and goes on to something else at the end.
+  '/film': (req, res) => html(res, `<div id="movie_player">${clip('/loop.mp4')}</div><script>
+    let isPaused = false;
+    movie_player.pauseVideo = () => { isPaused = true; v.pause(); };
+    movie_player.playVideo = () => { isPaused = false; v.play(); };
+    movie_player.seekTo = time => { v.currentTime = time; };
+    v.onpause = () => { if (!isPaused && !v.ended) v.play(); };
+    v.onended = () => { location = '/color/blue?after=film'; };
+    setInterval(() => { v.style.width = '200px'; }, 300);
+  </script>`),
+
+  // Like a page full of adverts: a frame goes away while the page is busy, again and again.
+  '/adverts': (req, res) => html(res, `${clip('/loop.mp4', 'loop')}<script>
+    fetch('/stay');
+    let advert;
+    setInterval(() => {
+      for (const until = performance.now() + 150; performance.now() < until;);
+      advert?.remove();
+      advert = document.body.appendChild(document.createElement('iframe'));
+    }, 400);
+  </script>`),
+
+  // A player from another site that hangs, the first time.
+  '/hang': (req, res) => html(res, `<iframe src="${PLAYER_SITE}/hanging" width="320" height="180" style="border:0" allow="autoplay"></iframe>`),
+  '/hanging': (req, res) => html(res, clip('/loop.mp4', 'loop') + (counts['/hanging'] > 1 ? '' : '<script>setTimeout(() => { for (;;); }, 8000);</script>')),
 
   '/freeze': (req, res) => html(res, clip('/freeze.mp4')),
   // Only the first time, like a site that has an outage.
@@ -271,6 +301,20 @@ const files = {
     away.set(url.searchParams.get('token'), Date.now() + 12_000);
     res.end();
   },
+  '/close-harbor': (req, res, url) => {
+    harborIsBackAt = Date.now() + 70_000;
+    away.set(url.searchParams.get('token'), Infinity);
+    res.end();
+  },
+  // A feed for anyone, but with a type that makes a browser download it.
+  '/feed.m3u8': (req, res) => res.writeHead(200, { 'content-type': 'application/octet-stream' })
+    .end(readFileSync(media('high.m3u8'), 'utf8').replace(/^high/gm, '/open/high')),
+  // Never ends, so it shows how many pages are open.
+  '/stay': (req, res) => {
+    count('staying');
+    req.once('close', () => { counts.staying -= 1; });
+    res.writeHead(200).flushHeaders();
+  },
   '/loop.mp4': (req, res) => sendClip(req, res, 'loop.mp4'),
   // Never finishing the answer is what a stalled live stream looks like to the player.
   '/freeze.mp4': (req, res) => res.writeHead(200, { 'content-type': 'video/mp4' }).write(readFileSync(media('freeze.mp4'))),
@@ -286,6 +330,7 @@ function answer(req, res) {
   }
   if (Object.hasOwn(files, pathname)) return files[pathname](req, res, url);
   if (pathname.startsWith('/hls/')) return sendHls(req, res, url);
+  if (pathname.startsWith('/open/')) return createReadStream(media(path.basename(pathname))).once('error', () => res.writeHead(404).end()).pipe(res);
   const [, kind, name] = /^\/(color|event)\/([\w-]+)$/.exec(pathname) ?? [];
   if (kind === 'color') return html(res, '', { background: name });
   if (kind === 'event') {
@@ -325,7 +370,11 @@ function sendChannel(req, res) {
   if (!channel?.size) return refuse(404, '801 Unknown Channel');
   if (tuned) return refuse(503, '805 All Tuners In Use');
   count(`tuned-${channel.name}`);
-  tuned = spawn('ffmpeg', ffmpeg(['-re', '-stream_loop', '-1', '-i', media(`${channel.name}.ts`), '-map', '0', '-c', 'copy', '-f', 'mpegts', '-']), { stdio: ['ignore', 'pipe', 'inherit'] });
+  // One picture gets a time that is ten hours ahead, as a bit error can do when the signal is weak.
+  const error = 'setts=pts=if(eq(N\\,240)\\,PTS+3240000000\\,PTS)';
+  tuned = spawn('ffmpeg', ffmpeg([
+    '-re', '-stream_loop', '-1', '-i', media(`${channel.name}.ts`), '-map', '0', '-c', 'copy', '-bsf:v', error, '-f', 'mpegts', '-',
+  ]), { stdio: ['ignore', 'pipe', 'inherit'] });
   tuned.once('close', () => {
     tuned = null;
     res.end();

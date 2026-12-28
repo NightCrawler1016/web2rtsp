@@ -112,7 +112,57 @@ export function videoState(video) {
   const box = video.getBoundingClientRect();
   // Some players only give the video its source on a click. Until then it can say it is playing.
   const useless = video.ended || video.networkState === HTMLMediaElement.NETWORK_EMPTY;
-  return { paused: video.paused || useless, useless, time: video.currentTime, connected: video.isConnected, area: box.width * box.height };
+  // Some players give live videos a length of more than a hundred years, and YouTube one of some hours.
+  const isLive = !(video.duration < 2 ** 32) || video.closest('#movie_player')?.getVideoData?.().isLive;
+  return {
+    paused: video.paused || useless, useless, time: video.currentTime, length: isLive ? 0 : video.duration,
+    connected: video.isConnected, area: box.width * box.height,
+  };
+}
+
+/**
+ * Let a video do at its end what the user chose: 'loop' plays it again, 'stop' holds its last picture,
+ * and 'site' leaves it alone. Returns whether it stands still on purpose, for that or because it is paused.
+ */
+export function keepVideo(video, ending, isPaused) {
+  // YouTube's player starts a video again that was paused without it.
+  const player = video.closest('#movie_player, #shorts-player');
+  const pause = () => (player?.pauseVideo ? player.pauseVideo() : video.pause());
+  const isAdvert = () => Boolean(video.closest('.ad-showing'));
+  // A moment before the end, because there many sites go on to another video.
+  const isOver = () => !isAdvert() && video.duration - video.currentTime < 1;
+  if (ending !== 'site' && !video.web2rtspKept) {
+    video.web2rtspKept = true;
+    video.addEventListener('timeupdate', () => {
+      if (ending === 'loop') video.loop = !isAdvert();
+      else if (isOver() && !video.paused) pause();
+    });
+  }
+  // It was over before anyone looked.
+  if (ending === 'loop' && video.ended && !isAdvert()) video.play().catch(() => {});
+  if (isPaused && !video.paused) pause();
+  return video.paused && (isPaused || (ending === 'stop' && isOver()));
+}
+
+/** Do what a button for the video says. YouTube's player is asked where there is one, because it has to load the new place. */
+export function steerVideo(video, action, isPaused) {
+  const player = video.closest('#movie_player, #shorts-player');
+  const { currentTime: now, duration } = video;
+  const isOver = duration - now < 1;
+  const to = { restart: 0, play: isOver ? 0 : now, back: now - 30, forward: now + 30 }[action] ?? now;
+  if (to !== now) {
+    const time = Math.max(0, Math.min(to, duration - 2));
+    if (player?.seekTo) player.seekTo(time, true);
+    else video.currentTime = time;
+  }
+  if (player?.playVideo) player[isPaused ? 'pauseVideo' : 'playVideo']();
+  else if (isPaused) video.pause();
+  else video.play().catch(() => {});
+}
+
+/** What YouTube shows in place of a video that it does not play. */
+export function videoMessage() {
+  return document.querySelector('.ytp-error-content')?.innerText.replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
 /**
@@ -144,6 +194,13 @@ export function fillFrame(el) {
     background: saved.background, color: saved.color,
   };
   for (const [name, value] of Object.entries(style)) el.style.setProperty(name, value, 'important');
+  // A player that sets its own size replaces those. It cannot replace these, so the page never shows around it.
+  const root = el.getRootNode();
+  if (!root.web2rtspFill) {
+    root.web2rtspFill = new CSSStyleSheet();
+    root.web2rtspFill.replaceSync(`[data-web2rtsp] { ${Object.entries(style).map(([name, value]) => `${name}: ${value} !important`).join('; ')} }`);
+    root.adoptedStyleSheets.push(root.web2rtspFill);
+  }
   el.removeAttribute('controls');
   if (!el.matches(':popover-open')) {
     el.setAttribute('popover', 'manual');

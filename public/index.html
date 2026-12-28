@@ -70,12 +70,19 @@
       <fieldset class="full pages">
         <legend>Page address</legend>
         <div id="page-list"></div>
-        <p id="tv-note" class="note">This TV channel takes one tuner of your HDHomeRun for as long as the stream is on.</p>
+        <p id="youtube-note" class="note">Live streams and normal videos of YouTube both work. To begin later in a video, tick “Start at” under “Share” on YouTube, and use the address it gives you.</p>
+        <p id="playlist-note" class="note">This address only shows the list. Open the first video of the playlist, and use the address it has then.</p>
+        <p class="note tv-only">This TV channel takes one tuner of your HDHomeRun for as long as the stream is on.</p>
         <div class="links">
           <button type="button" id="add-page" class="link">Add another page to rotate through</button>
           <button type="button" id="choose-channel" class="link">Choose a TV channel from an HDHomeRun</button>
         </div>
       </fieldset>
+      <div class="full tv-only" id="fallback-field">
+        <label>Fallback channel <input name="fallback" type="text" inputmode="url" spellcheck="false" autocomplete="off" placeholder="None">
+          <small>Shown while the channel above cannot be tuned in or has no picture. The first one is looked for again every 10 minutes.</small></label>
+        <button type="button" id="choose-fallback" class="link">Choose the fallback from an HDHomeRun</button>
+      </div>
       <label id="rotate-field">Show each page for
         <span class="unit"><input name="rotateSeconds" type="number" min="5" max="3600"> seconds</span>
       </label>
@@ -120,6 +127,14 @@
           <option value="off">Off</option>
           <option value="g711">G.711 (Blue Iris, Synology)</option>
           <option value="aac">AAC (UniFi Protect, Frigate, Home Assistant)</option>
+        </select>
+      </label>
+
+      <label class="page-only">When a video ends
+        <select name="ending">
+          <option value="site">Leave it to the site</option>
+          <option value="loop">Play it again</option>
+          <option value="stop">Stop and keep the last picture</option>
         </select>
       </label>
 
@@ -189,7 +204,14 @@
 <dialog id="preview" class="wide">
   <h2></h2>
   <img alt="Live preview">
-  <form method="dialog"><menu><button class="primary">Close</button></menu></form>
+  <div id="player" class="buttons">
+    <button type="button" data-video="restart">Start over</button>
+    <button type="button" data-video="back">Back 30 s</button>
+    <button type="button" data-toggle></button>
+    <button type="button" data-video="forward">Forward 30 s</button>
+    <span></span>
+  </div>
+  <form method="dialog"><menu><button class="primary" autofocus>Close</button></menu></form>
 </dialog>
 
 <dialog id="log" class="wide">

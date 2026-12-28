@@ -3,6 +3,7 @@ import { openControl } from './control.js';
 import { deleteSeveral, deleteStream } from './deleting.js';
 import { openEditor } from './editor.js';
 import { getState, getStream, refresh } from './main.js';
+import { openPreview } from './preview.js';
 import { channelOf } from './tv.js';
 import { $, attempt, call, h, openForm, toast } from './ui.js';
 
@@ -67,6 +68,7 @@ function updateCard(card, stream) {
   $('.viewers', card).textContent = status.viewers ? `${status.viewers} watching` : '';
   $('.message', card).textContent = [
     status.controlled ? 'Someone is using the live browser' : status.message,
+    status.video?.isPaused && 'The video stands still',
     status.state === 'live' && `${status.width} × ${status.height}, ${status.fps} fps`,
     problem && `Network address: ${problem}`,
   ].filter(Boolean).join(' · ');
@@ -204,16 +206,6 @@ function duplicate(stream) {
     // A chosen feed belongs to what the clicks opened.
     if (dialog.returnValue === 'leave') openEditor({ ...copy, feedMatch: '', pages: copy.pages.map(page => ({ ...page, clicks: [] })) });
   };
-  dialog.showModal();
-}
-
-function openPreview(stream) {
-  const dialog = $('#preview');
-  $('h2', dialog).textContent = stream.name;
-  const img = $('img', dialog);
-  img.src = `api/streams/${stream.id}/preview.mjpeg`;
-  // Without this the server would keep encoding the preview.
-  dialog.onclose = () => img.removeAttribute('src');
   dialog.showModal();
 }
 
